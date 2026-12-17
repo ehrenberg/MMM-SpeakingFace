@@ -86,6 +86,42 @@ beard = np.clip(np.maximum(beard, must * 0.85) * lipmask * nosemask, 0, 1)
 # Oberlippenbart etwas lichter
 beard *= np.where((rel[:, 1] > 0.03) & (np.abs(rel[:, 0]) < 0.3), 0.85, 1.0)
 head["beard"] = (beard if PROF["beard"] else np.zeros_like(beard)).astype(np.float32)
+# Lippen als eigene Maske: dort glänzt die Haut feuchter
+head["lips"] = (1 - lipmask).astype(np.float32)
+
+# ---- Hauttextur: nur Kopf und Hals aus dem Ganzkörper-Atlas ausschneiden ----
+# Der Kopf belegt im Atlas nur ein gutes Viertel. Ausgeschnitten bleibt er in voller Auflösung der Vorlage
+# (doppelt so scharf wie der verkleinerte Atlas), bei gleicher Texturgröße auf dem Spiegel.
+skin_src = Image.open(f"{ASSETS}/skins/{PROF['skin']}").convert("RGB")
+SW, SH = skin_src.size
+uvi = np.c_[head["uv"][:, 0], 1 - head["uv"][:, 1]]  # Bildkoordinaten (Ursprung oben links)
+is_head = uvi[:, 0] > 0.6
+ATLAS_H = 2048
+
+
+def island(mask, pad=6):
+    u0, v0 = np.floor(uvi[mask].min(0) * [SW, SH]).astype(int) - pad
+    u1, v1 = np.ceil(uvi[mask].max(0) * [SW, SH]).astype(int) + pad
+    return max(u0, 0), max(v0, 0), min(u1, SW), min(v1, SH)
+
+
+box_a, box_b = island(is_head), island(~is_head)
+wa, ha = box_a[2] - box_a[0], box_a[3] - box_a[1]
+ka = min(1.0, (ATLAS_H * 0.84) / ha)
+wa2, ha2 = int(wa * ka), int(ha * ka)
+ATLAS_W = (wa2 + 3) // 4 * 4
+wb, hb = box_b[2] - box_b[0], box_b[3] - box_b[1]
+kb = min(ATLAS_W / wb, (ATLAS_H - ha2) / hb)
+wb2, hb2 = int(wb * kb), int(hb * kb)
+atlas = Image.new("RGB", (ATLAS_W, ATLAS_H), skin_src.getpixel((4, 4)))
+atlas.paste(skin_src.crop(box_a).resize((wa2, ha2), Image.LANCZOS), (0, 0))
+atlas.paste(skin_src.crop(box_b).resize((wb2, hb2), Image.LANCZOS), (0, ha2))
+px = uvi * [SW, SH]
+new_uv = np.where(is_head[:, None],
+                  (px - box_a[:2]) * ka / [ATLAS_W, ATLAS_H],
+                  ((px - box_b[:2]) * kb + [0, ha2]) / [ATLAS_W, ATLAS_H])
+head["uv_atlas"] = new_uv.astype(np.float32)
+print("skin atlas: head", box_a, "scale", round(ka, 2), "rest", box_b, "scale", round(kb, 2))
 
 # Haaransatz: Kopfhaut nahe den Haaren dunkel tönen (Haarwurzeln), damit keine harte Kante entsteht
 hair_pts = meshes["Hair"]["pos"]
@@ -111,6 +147,29 @@ head["scalp"] = scalp.astype(np.float32)
 print("scalp verts", int((scalp > 0.5).sum()), "d front-top", np.round(np.percentile(d[(P[:,2]>1.0)&(P[:,1]>brow_y+0.6)], [5,50,95]),2))
 print("beard verts", int((beard > 0.5).sum()), "of", len(beard))
 
+# ---- Haarkarten: Haaransatz zum Gesicht hin ausfransen ----
+# Offene Kanten der Frisur, die vorn dicht an der Haut liegen (Stirn, Schläfen), bekommen fringe = 0.
+# Der Shader blendet dort strähnig aus: kein wie ausgeschnitten wirkender Haaransatz.
+if PROF.get("cards"):
+    hair = meshes["Hair"]
+    HP, HI = hair["pos"], hair["idx"].astype(np.int64)
+    _, inv = np.unique(np.round(HP, 4), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    ed = np.sort(np.concatenate([inv[HI[:, [0, 1]]], inv[HI[:, [1, 2]]], inv[HI[:, [2, 0]]]]), axis=1)
+    uniq, cnt = np.unique(ed, axis=0, return_counts=True)
+    on_edge = np.zeros(inv.max() + 1, bool)
+    on_edge[uniq[cnt == 1].ravel()] = True
+    eye_y = (meshes["EyeL"]["pos"][:, 1].mean() + meshes["EyeR"]["pos"][:, 1].mean()) / 2
+    near_skin = np.full(len(HP), 9.0)
+    face = P[(P[:, 2] > 0.2) & (P[:, 1] > eye_y - 0.6)]
+    for i in range(0, len(HP), 400):
+        blk = HP[i:i + 400]
+        near_skin[i:i + 400] = np.sqrt(((blk[:, None, :] - face[None, ::2, :]) ** 2).sum(-1)).min(1)
+    top_y = HP[:, 1].max()
+    fr = on_edge[inv] & (near_skin < 0.22) & (HP[:, 2] > 0.3) & (HP[:, 1] > eye_y - 0.5) & (HP[:, 1] < top_y - 0.3)
+    hair["fringe"] = (~fr).astype(np.float32)
+    print("fringe verts", int(fr.sum()), "of", len(HP))
+
 # ---- Echte Haarsträhnen ----
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hair_strands
@@ -125,6 +184,18 @@ for i in range(0, len(P), 400):
     blk = P[i:i + 400]
     dr[i:i + 400] = np.sqrt(((blk[:, None, :] - roots[None, ::3, :]) ** 2).sum(-1)).min(1)
 head["scalp"] = np.maximum(head["scalp"], 1 - smoothstep(0.1, 0.28, dr)).astype(np.float32)
+# Maske über die Nachbarpunkte glätten: sonst zeichnet sich am Haaransatz das Dreiecksnetz als Zickzack ab
+src_h = head["src"]
+tri_s = src_h[head["idx"].astype(np.int64)]
+pairs = np.concatenate([tri_s[:, [0, 1]], tri_s[:, [1, 2]], tri_s[:, [2, 0]]])
+pairs = np.concatenate([pairs, pairs[:, ::-1]])
+sc_s = np.zeros(src_h.max() + 1)
+np.maximum.at(sc_s, src_h, head["scalp"])
+deg = np.bincount(pairs[:, 0], minlength=len(sc_s)).astype(float)
+deg[deg == 0] = 1
+for _ in range(int(os.environ.get("SF_SCALP_SMOOTH", 3))):
+    sc_s = 0.5 * sc_s + 0.5 * np.bincount(pairs[:, 0], weights=sc_s[pairs[:, 1]], minlength=len(sc_s)) / deg
+head["scalp"] = sc_s[src_h].astype(np.float32)
 print("scalp verts total", int((head["scalp"] > 0.5).sum()))
 
 # ---- Binärdatei ----
@@ -156,6 +227,9 @@ out = {"meshes": [], "cut": (meta["cut"] - origin[1]) * S, "profile": PROF["gend
        "cardColor": PROF.get("card_color", "#6e625a"), "cardSheen": PROF.get("card_sheen", 0.35),
        "cardRoughness": PROF.get("card_roughness", 0.62), "cardSpecular": PROF.get("card_specular", 1.0),
        "scalpDarken": PROF.get("scalp_darken", 0.97)}
+for k_json, k_prof in (("lipTint", "lip_tint"), ("skinBump", "skin_bump"), ("skinScatter", "skin_scatter"), ("hairGloss", "hair_gloss")):
+    if k_prof in PROF:
+        out[k_json] = PROF[k_prof]
 for name in order:
     m = meshes[name]
     pos = (m["pos"] - origin) * S
@@ -177,13 +251,16 @@ for name in order:
         nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
     e = {"name": name, **MATS[name],
          "position": add(pos, np.float32), "normal": add(nrm, np.float32),
-         "uv": add(np.c_[m["uv"][:, 0], 1 - m["uv"][:, 1]], np.float32),
+         "uv": add(m["uv_atlas"] if "uv_atlas" in m else np.c_[m["uv"][:, 0], 1 - m["uv"][:, 1]], np.float32),
          "index": add(m["idx"], np.uint32), "morphs": {}}
     if name.startswith("Eye"):
         e["center"] = (pos.mean(0)).tolist()
     if "beard" in m:
         e["beard"] = add(m["beard"], np.float32)
         e["scalp"] = add(m["scalp"], np.float32)
+        e["lips"] = add(m["lips"], np.float32)
+    if "fringe" in m:
+        e["fringe"] = add(m["fringe"], np.float32)
     for u, d in m["morph"].items():
         e["morphs"][u] = add(d * S, np.float32)
     out["meshes"].append(e)
@@ -199,7 +276,8 @@ else:
     # Kurzhaar als Schalen über der Kopfhaut (Fell-Technik): wenig Geometrie, wenig Überzeichnung
     sc = head["scalp"]
     tri = head["idx"].astype(np.int64)
-    keep = tri[(sc[tri] > 0.25).all(1)]
+    # auch Dreiecke am Rand mitnehmen: dort läuft die Haardichte bis auf null aus, sonst endet das Haar in Stufen
+    keep = tri[(sc[tri] > 0.25).any(1)]
     Nh = smooth_normals(head["pos"], tri, head["src"])
     used = np.unique(keep)
     remap = -np.ones(len(P), int)
@@ -241,13 +319,13 @@ def tex(src, dst, size, extra=()):
 
 
 A = ASSETS
-tex(f"{A}/skins/{PROF['skin']}", "skin.jpg", 1024, ["-quality", "88"])
+atlas.save(os.path.join(DST, "skin.jpg"), quality=90)
 # Haare: dunkelbraun-schwarz einfärben, Alpha behalten
 tex(f"{A}/hair/{PROF['hair_proxy']}/{PROF['hair_proxy']}_diffuse.png", "hair.png", 1024,
     ["-channel", "RGB", *PROF["hair_tex"], "+channel"])
 tex(f"{A}/eyebrows/{PROF['brows']}/{PROF['brows']}.png", "brows.png", 256, ["-channel", "RGB", "-fill", PROF["brow_tint"], "-colorize", "70%", "+channel"])
 tex(f"{A}/eyelashes/{PROF['lashes']}/{PROF['lashes']}.png", "lashes.png", 256)
-tex(f"{A}/eyes/materials/{PROF['eye']}", "eye.jpg", 512, ["-background", "white", "-flatten", "-quality", "90"])
+tex(f"{A}/eyes/materials/{PROF['eye']}", "eye.jpg", 512, ["-background", "white", "-flatten", *PROF.get("eye_tex", []), "-quality", "90"])
 tex(f"{A}/teeth/teeth_base/teeth.png", "teeth.jpg", 256, ["-background", "#d8cfc4", "-flatten"])
 tex(f"{A}/tongue/tongue01/tongue01_diffuse.png", "tongue.jpg", 128)
 print("textures ok")

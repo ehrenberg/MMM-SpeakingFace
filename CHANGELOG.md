@@ -2,6 +2,29 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.3.0] - 2026-12-17
+
+### Added
+
+- More expressions Claude can pick per answer: laughing, winking, sceptical and annoyed (with an eye roll), next to the existing ones
+- Gesture reactions with more character: head-banging for the horns, an eye roll and a slow head shake for the middle finger, a head tilt when you wave
+- The character that leaves says goodbye in its own voice before the other one takes over (“Jonas, du bist dran.”)
+- Santa hat from 1 to 26 December (option `seasonal`), put on or taken off by voice at any time (“Mütze auf”, “Mütze ab”)
+- Sleepy at night (option `sleepy`): heavy eyelids between 23:00 and 5:00 and now and then a yawn when woken
+
+### Changed
+
+- Eyes: shadow of the upper lid, darker corners, a catchlight, slight convergence and less saturated iris colours; they no longer mirror the blue rim light
+- Skin: the face is cut out of the full-body texture at its original resolution (twice as sharp at about the same memory), pores and fine wrinkles are shaded from the texture, a warm transition into the shadow side, glossier lips
+- Hair: a soft highlight on the long hair and a hairline that dissolves into fine strands instead of ending in a hard edge, for both heads
+- Jonas has slightly more open eyes
+- Motion: blinks close fast and open slowly, sometimes twice, and accompany larger gaze shifts; the eyes keep wandering a little during eye contact; eyelids follow the gaze; brows and a small nod mark stressed syllables; a slightly different head pose per sentence
+- Teeth, tongue and eyelashes are shaded matt and warm instead of picking up the blue rim light
+
+### Fixed
+
+- The eyes moved up when the head moved down (vertical gaze was inverted): they now look at a person standing lower or higher, and up while thinking
+
 ## [1.2.0] - 2026-12-17
 
 ### Added
@@ -53,6 +76,7 @@ First public release (previously a private module called MMM-MirrorFace).
 
 - The unused `gaze.py` (replaced by `vision.py`).
 
+[1.3.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.3.0
 [1.2.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.0.0

@@ -22,6 +22,8 @@ Module.register("MMM-SpeakingFace", {
 		pirTimeout: 2 * 60 * 1000, // Bildschirm aus nach so langer Zeit ohne Bewegung
 		screenOutput: "HDMI-A-1",
 		gestures: true, // Daumen hoch/runter, Peace, Winken, Zeigefinger hoch (= zuhören), Rock, Mittelfinger, Faust
+		sleepy: true, // nachts (23 bis 5 Uhr) müde Augen und ab und zu ein Gähnen
+		seasonal: true, // vom 1. bis 26. Dezember Weihnachtsmütze; per Sprache auch sonst ("Mütze auf", "Mütze ab")
 		visionPython: "~/mm-voice/vision/bin/python",
 		cameraDebug: false, // true: kleines Kamerabild mit Markierung unter dem Gesicht
 		showText: true,
@@ -160,10 +162,12 @@ Module.register("MMM-SpeakingFace", {
 	// Kopf laden (beim Start und beim Wechsel der Figur). Der alte Kopf wird erst entsorgt, wenn der neue steht.
 	async loadAvatar() {
 		const want = this.persona && this.persona.avatar;
+		const accessory = this.persona && this.persona.hat ? "santa" : "";
+		if (this.av && want === this.avatarShown) this.av.setAccessory(accessory);
 		if (!this.lib || !want || want === this.avatarShown || this.avatarLoading) return;
 		this.avatarLoading = true;
 		try {
-			const av = await this.lib.createAvatar(this.THREE, this.dom.stage, { size: this.config.size, pixelRatio: this.config.renderScale, base: `/${this.file(`model/${want}`)}` });
+			const av = await this.lib.createAvatar(this.THREE, this.dom.stage, { size: this.config.size, pixelRatio: this.config.renderScale, base: `/${this.file(`model/${want}`)}`, accessory });
 			if (this.av) this.av.dispose();
 			this.av = av;
 			this.avatarShown = want;
@@ -182,12 +186,21 @@ Module.register("MMM-SpeakingFace", {
 		this.loadAvatar();
 
 		let shown = this.config.hideWhenIdle ? 0 : 1;
-		let blinkAt = performance.now() + 2500;
+		const blink = { at: performance.now() + 2500, dur: 150, twice: false };
 		const curVis = {};
 		const curEmo = {};
-		const look = { x: 0, y: 0 };
+		const look = { x: 0, y: 0 }; // Kopf: folgt träge
+		const eye = { x: 0, y: 0 }; // Augen: springen schnell
 		let saccade = { x: 0, y: 0, until: 0 };
+		let micro = { x: 0, y: 0, until: 0 };
+		let lastGx = 0;
 		let tilt = 0;
+		let ampSlow = 0;
+		let emph = 0;
+		const pose = { x: 0, y: 0, z: 0 };
+		const rest = { x: 0, y: 0, z: 0 };
+		let sleepy = 0;
+		let sleepyAt = 0;
 		const lerpSet = (cur, target, k) => {
 			for (const n in target) if (!(n in cur)) cur[n] = 0;
 			for (const n in cur) cur[n] += ((target[n] || 0) - cur[n]) * k;
@@ -226,6 +239,18 @@ Module.register("MMM-SpeakingFace", {
 			for (const [n, w] of Object.entries(VISEME_MORPHS[vis] || {})) visT[n] = w * gain;
 			lerpSet(curVis, visT, 0.5);
 			const speaking = !!this.speech;
+			// Betonung: lautere Silben heben kurz die Brauen und lassen den Kopf mitnicken
+			ampSlow += (amp - ampSlow) * 0.04;
+			emph += (Math.max(0, Math.min(1, (amp - ampSlow - 0.06) * 5)) - emph) * 0.3;
+			// je Satz eine etwas andere Kopfhaltung, statt die ganze Antwort starr geradeaus zu sprechen
+			const poseT = speaking && this.speakPose ? this.speakPose : rest;
+			for (const a of ["x", "y", "z"]) pose[a] += (poseT[a] - pose[a]) * 0.05;
+			// nachts müde (einmal pro Minute nachsehen)
+			if (t > sleepyAt) {
+				const h = new Date().getHours();
+				sleepy = this.config.sleepy && (h >= 23 || h < 5) ? 1 : 0;
+				sleepyAt = t + 60000;
+			}
 			const emoT = { ...(EMOTION_MORPHS[this.emotion] || {}) };
 			// Charakter: ein leichtes Grundlächeln, nach dem Sprechen kurz ein freundliches Nachlächeln
 			const smile = t < (this.smileUntil || 0) ? 0.32 : 0.1;
@@ -233,18 +258,22 @@ Module.register("MMM-SpeakingFace", {
 			if (speaking) for (const n of ["mouth-corner-puller", "mouth-depression", "mouth-compression"]) if (emoT[n]) emoT[n] *= 0.55; // Mimik beim Sprechen dezenter
 			lerpSet(curEmo, emoT, 0.08);
 
-			// Blick: Person vor dem Spiegel, sonst kleine Sakkaden
+			// Blick: Person vor dem Spiegel, sonst kleine Sakkaden. Beim Nachdenken nach oben zur Seite.
 			if (t > saccade.until) saccade = { x: (Math.random() - 0.5) * 0.35, y: (Math.random() - 0.5) * 0.2, until: t + 800 + Math.random() * 2200 };
+			// Auch beim Blickkontakt stehen Augen nie still: sie wandern zwischen Augen und Mund des Gegenübers
+			if (t > micro.until) micro = { x: (Math.random() - 0.5) * 0.09, y: (Math.random() - 0.3) * 0.07, until: t + 450 + Math.random() * 1500 };
 			const think = this.state === "thinking";
 			const seen = this.gazeSeen && t - this.gazeSeen < 3000;
 			const gx = think ? 0.35 : seen ? this.gaze.x : saccade.x;
 			const gy = think ? -0.5 : seen ? this.gaze.y : saccade.y;
-			look.x += (gx - look.x) * 0.18;
-			look.y += (gy - look.y) * 0.18;
+			look.x += (gx - look.x) * 0.12;
+			look.y += (gy - look.y) * 0.12;
+			let ex = gx + (think ? 0 : micro.x);
+			let ey = gy + (think ? 0 : micro.y);
 			const rot = {
-				x: look.y * 0.12 + Math.sin(s * 0.37) * 0.02 - amp * 0.025,
-				y: look.x * 0.28 + Math.sin(s * 0.5) * 0.03,
-				z: Math.sin(s * 0.3) * 0.015 + (this.emotion === "nachdenklich" ? 0.05 : 0)
+				x: look.y * 0.12 + Math.sin(s * 0.37) * 0.02 - amp * 0.02 + emph * 0.03 + pose.x,
+				y: look.x * 0.28 + Math.sin(s * 0.5) * 0.03 + pose.y,
+				z: Math.sin(s * 0.3) * 0.015 + (this.emotion === "nachdenklich" ? 0.05 : this.emotion === "skeptisch" ? -0.045 : 0) + pose.z
 			};
 			// Kopfhaltung: beim Zuhören leicht geneigt und zugewandt, beim Nachdenken zur Seite gelegt
 			const listening = this.state === "listening" || this.state === "followup";
@@ -253,7 +282,7 @@ Module.register("MMM-SpeakingFace", {
 			rot.x += listening ? 0.03 : 0;
 			let bob = Math.sin(s * 0.8) * 0.003;
 
-			// Reaktion auf Gesten: Nicken, Kopfschütteln, Zwinkern, Leuchtpuls
+			// Reaktion auf Gesten: Nicken, Kopfschütteln, Zwinkern, Headbangen, Leuchtpuls
 			let winkR = 1;
 			let burst = 0;
 			if (this.gestureAnim) {
@@ -263,22 +292,76 @@ Module.register("MMM-SpeakingFace", {
 				} else {
 					const g = this.gestureAnim.name;
 					burst = Math.sin(k * Math.PI);
-					if (g === "daumen_hoch" || g === "winken" || g === "hand") rot.x += Math.sin(k * 18) * 0.08 * (1 - k);
-					if (g === "daumen_runter" || g === "mittelfinger") rot.y += Math.sin(k * 20) * 0.1 * (1 - k);
-					if ((g === "peace" || g === "rock") && k < 0.45) winkR = 0;
+					if (g === "daumen_hoch" || g === "hand") rot.x += Math.sin(k * 18) * 0.08 * (1 - k);
+					if (g === "winken") {
+						rot.z += Math.sin(k * Math.PI) * 0.07;
+						rot.x += Math.sin(k * 14) * 0.04 * (1 - k);
+					}
+					if (g === "daumen_runter") rot.y += Math.sin(k * 20) * 0.1 * (1 - k);
+					if (g === "mittelfinger") rot.y += Math.sin(k * 10) * 0.06 * (1 - k); // langsames Kopfschütteln, dazu rollt sie die Augen
+					if (g === "rock") rot.x += Math.max(0, Math.sin(k * Math.PI * 6)) * 0.15 * (1 - k * 0.4); // drei kräftige Nicker
+					if (g === "peace" && k < 0.45) winkR = 0;
 					if (g === "faust") bob -= Math.sin(k * Math.PI) * 0.01;
 				}
 			}
 
-			// Blinzeln
-			let lid = 1;
-			if (t > blinkAt) {
-				const b = (t - blinkAt) / 160;
-				lid = b < 1 ? Math.abs(1 - 2 * b) : 1;
-				if (b >= 1) blinkAt = t + 2200 + Math.random() * 4500;
+			// Mimik mit Bewegung: Lachen schüttelt den Kopf, genervt rollt die Augen, Zwinkern, Zurückzucken, Gähnen
+			let lidMax = 1 - sleepy * 0.16;
+			const extra = {};
+			if (this.emoAnim) {
+				const k = (t - this.emoAnim.t0) / 1000;
+				const n = this.emoAnim.name;
+				if (k > 2.4) {
+					this.emoAnim = null;
+				} else if (n === "lachen" && k < 1.5) {
+					const d = Math.sin(k / 1.5 * Math.PI);
+					rot.x += (-0.035 + Math.sin(k * 34) * 0.014) * d;
+					bob += Math.sin(k * 34) * 0.0025 * d;
+				} else if (n === "genervt" && k < 1.1) {
+					const a = k / 1.1 * Math.PI;
+					ex = -Math.cos(a) * 0.6;
+					ey = -Math.sin(a) * 1.15;
+					rot.z += Math.sin(a) * 0.04;
+				} else if (n === "zwinkern" && k > 0.25 && k < 0.6) {
+					winkR = 0;
+				} else if (n === "ueberrascht" && k < 0.6) {
+					rot.x -= Math.sin(k / 0.6 * Math.PI) * 0.04;
+				} else if (n === "gaehnen") {
+					const d = Math.sin(Math.min(1, k / 2.4) * Math.PI) ** 0.7;
+					extra["mouth-open"] = 0.85 * d;
+					extra["eyebrows-left-inner-up"] = 0.5 * d;
+					extra["eyebrows-right-inner-up"] = 0.5 * d;
+					lidMax = Math.min(lidMax, 1 - d * 0.95);
+					rot.x -= 0.07 * d;
+				}
 			}
+			eye.x += (ex - eye.x) * 0.45;
+			eye.y += (ey - eye.y) * 0.45;
+
+			// Blinzeln: schnell zu, langsamer auf; manchmal doppelt, und bei jedem größeren Blickwechsel
+			if (Math.abs(gx - lastGx) > 0.3 && t < blink.at - 250) blink.at = t;
+			lastGx = gx;
+			let lid = 1;
+			if (t > blink.at) {
+				const b = (t - blink.at) / blink.dur;
+				lid = b < 0.35 ? 1 - b / 0.35 : b < 1 ? (b - 0.35) / 0.65 : 1;
+				if (b >= 1) {
+					blink.twice = !blink.twice && Math.random() < 0.18;
+					blink.at = t + (blink.twice ? 90 : 1900 + Math.random() * 4300);
+					blink.dur = 150 + sleepy * 110 + Math.random() * 60;
+				}
+			}
+			lid = Math.min(lid, lidMax);
 			const listen = this.state === "listening" || this.state === "followup";
 			const emo = { ...curEmo };
+			for (const n in extra) emo[n] = Math.max(emo[n] || 0, extra[n]);
+			// Lider gehen mit dem Blick: nach unten senken sie sich, nach oben öffnen sie sich
+			for (const side of ["left", "right"]) {
+				emo[`eye-${side}-closure`] = Math.max(0, eye.y) * 0.3;
+				emo[`eye-${side}-opened-up`] = (emo[`eye-${side}-opened-up`] || 0) + Math.max(0, -eye.y) * 0.45;
+				emo[`eyebrows-${side}-up`] = (emo[`eyebrows-${side}-up`] || 0) + emph * 0.3 + Math.max(0, -eye.y - 0.6) * 0.5;
+				if (sleepy) emo[`eyebrows-${side}-down`] = (emo[`eyebrows-${side}-down`] || 0) + 0.12;
+			}
 			if (listen) {
 				emo["eyebrows-left-up"] = (emo["eyebrows-left-up"] || 0) + 0.25;
 				emo["eyebrows-right-up"] = (emo["eyebrows-right-up"] || 0) + 0.25;
@@ -295,7 +378,7 @@ Module.register("MMM-SpeakingFace", {
 				this.fpsT = t;
 				this.fpsN = 0;
 			}
-			this.av.update({ emo, viseme: curVis, lookX: look.x, lookY: look.y, lid, winkR, glow: pulse + burst, headRot: rot, bob });
+			this.av.update({ emo, viseme: curVis, lookX: eye.x, lookY: eye.y, lid, winkR, glow: pulse + burst, headRot: rot, bob });
 		};
 		requestAnimationFrame(tick);
 	},
@@ -337,6 +420,12 @@ Module.register("MMM-SpeakingFace", {
 				this.answer = "";
 				this.emotion = "neutral";
 				this.sendSocketNotification("SF_CONTEXT", this.collectContext());
+				// nachts zur Begrüßung erst einmal gähnen, aber nicht bei jeder Frage
+				const h = new Date().getHours();
+				if (this.config.sleepy && (h >= 23 || h < 5) && Date.now() - (this.yawnAt || 0) > 20 * 60 * 1000) {
+					this.yawnAt = Date.now();
+					this.emoAnim = { name: "gaehnen", t0: performance.now() };
+				}
 			}
 			if (payload.state === "idle") this.emotion = "neutral";
 			this.dom.w.className = `sf-wrap sf-${this.state}`;
@@ -355,6 +444,7 @@ Module.register("MMM-SpeakingFace", {
 			this.camDebugUntil = performance.now() + payload;
 		} else if (n === "SF_EMOTION") {
 			this.emotion = payload || "neutral";
+			this.emoAnim = { name: this.emotion, t0: performance.now() };
 		} else if (n === "SF_GAZE") {
 			this.gaze = payload;
 			if (payload.kind !== "none") this.gazeSeen = performance.now();
@@ -366,6 +456,7 @@ Module.register("MMM-SpeakingFace", {
 			// Satzweise ankommende Hüllkurven und Laute zu einer Zeitleiste zusammensetzen
 			this.state = "speaking";
 			if (!this.speech) this.speech = { env: [], vis: [], fps: payload.fps, t0: performance.now() - payload.offset * 1000 };
+			this.speakPose = { x: (Math.random() - 0.5) * 0.05, y: (Math.random() - 0.5) * 0.13, z: (Math.random() - 0.5) * 0.06 };
 			const start = Math.round(payload.offset * payload.fps);
 			payload.envelope.forEach((x, i) => { this.speech.env[start + i] = x; });
 			for (const [vt, vc] of payload.visemes || []) this.speech.vis.push([payload.offset + vt, vc]);

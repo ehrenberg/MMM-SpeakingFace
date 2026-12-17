@@ -11,7 +11,7 @@ const path = require("node:path");
 const readline = require("node:readline");
 const { parseCommand, parseDuration, speakDuration, TimerStore } = require("./lib/timers");
 const { parseReminder, speakWhen, parseShopping } = require("./lib/reminders");
-const { persona, systemPrompt, parseSwitch } = require("./lib/persona");
+const { PERSONAS, EMOTIONS, persona, systemPrompt, parseSwitch, parseHat, wearsHat, line } = require("./lib/persona");
 
 function readEnvFile(file) {
 	const env = {};
@@ -42,7 +42,8 @@ for (const lvl of ["info", "warn", "error"]) {
 
 const MEMORY_FILE = path.join(os.homedir(), ".mm-voice-memory.json");
 
-// Welche Figur zuletzt per Sprache gewählt wurde. Ändert sich "avatar" in der config, gilt wieder die config.
+// Welche Figur zuletzt per Sprache gewählt wurde (ändert sich "avatar" in der config, gilt wieder die config)
+// und ob die Mütze in diesem Jahr auf- oder abgesetzt wurde.
 const STATE_FILE = path.join(os.homedir(), ".mm-voice-state.json");
 
 // Antworten auf Gesten (lokal, ohne API-Kosten). Werden beim Start vorab gesprochen und zwischengespeichert.
@@ -52,13 +53,14 @@ function gestureReplies() {
 		daumen_hoch: ["freude", ["Daumen hoch zurück!", "Freut mich!", "Sehr gut!"]],
 		daumen_runter: ["besorgt", ["Oh, nicht so gut? Das tut mir leid.", "Hm, das klingt nach keinem guten Tag."]],
 		peace: ["verschmitzt", ["Peace!", "Frieden, Freude, Spiegelbild."]],
-		rock: ["freude", ["Rock on!", "Yeah!", "Skål!", "Laut aufdrehen!"]],
-		mittelfinger: ["verschmitzt", ["Na hör mal! Das hab ich gesehen.", "Ich bin ein Spiegel. Das zeigst du gerade dir selbst.", "Charmant wie immer."]],
+		rock: ["lachen", ["Rock on!", "Yeah!", "Skål!", "Laut aufdrehen!"]],
+		mittelfinger: ["genervt", ["Na hör mal! Das hab ich gesehen.", "Ich bin ein Spiegel. Das zeigst du gerade dir selbst.", "Charmant wie immer."]],
 		faust: ["ueberrascht", ["Ghettofaust!", "Faust? Ich bin unschuldig."]],
 		winken: ["freude", [h < 11 ? "Guten Morgen!" : h >= 21 ? "Gute Nacht!" : "Hallo! Schön, dich zu sehen.", "Hey!"]],
 		hand: ["ueberrascht", ["Hallo du!", "High five!"]]
 	};
 }
+const EMOTION_TAG = new RegExp(`\\[(${EMOTIONS.join("|")})\\]`, "gi");
 const GESTURE_SAYINGS = () => [...new Set([...Object.values(gestureReplies()).flatMap((r) => r[1]), "Guten Morgen!", "Gute Nacht!", "Hallo! Schön, dich zu sehen."])];
 
 module.exports = NodeHelper.create({
@@ -260,12 +262,14 @@ module.exports = NodeHelper.create({
 
 	socketNotificationReceived(notification, payload) {
 		if (notification === "SF_CONFIG" && this.config) {
-			this.sendSocketNotification("SF_AVATAR", this.persona); // Anzeige neu geladen
+			this.sendSocketNotification("SF_AVATAR", this.figure()); // Anzeige neu geladen
 		} else if (notification === "SF_CONFIG") {
 			this.config = payload;
-			this.persona = persona(this.loadAvatarChoice(), payload.names);
+			const st = this.loadState();
+			this.persona = persona(st.config === payload.avatar && st.avatar ? st.avatar : payload.avatar, payload.names);
+			this.hat = typeof st.hat === "boolean" && st.hatYear === new Date().getFullYear() ? st.hat : null;
 			Log.info(`[MMM-SpeakingFace] Figur: ${this.persona.name} (${this.persona.avatar})`);
-			this.sendSocketNotification("SF_AVATAR", this.persona);
+			this.sendSocketNotification("SF_AVATAR", this.figure());
 			this.setupClaude();
 			this.startTimers();
 			this.startVoice();
@@ -282,12 +286,31 @@ module.exports = NodeHelper.create({
 		}
 	},
 
-	loadAvatarChoice() {
+	loadState() {
 		try {
-			const st = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-			if (st.config === this.config.avatar && st.avatar) return st.avatar;
-		} catch { /* noch nichts gewählt */ }
-		return this.config.avatar;
+			return JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+		} catch {
+			return {}; // noch nichts gewählt
+		}
+	},
+
+	saveState() {
+		fs.writeFile(STATE_FILE, JSON.stringify({ avatar: this.persona.avatar, config: this.config.avatar, hat: this.hat, hatYear: new Date().getFullYear() }), () => {});
+	},
+
+	// Figur für die Anzeige: Aussehen und ob sie gerade die Weihnachtsmütze trägt
+	figure() {
+		return { ...this.persona, hat: wearsHat(this.hat, this.config.seasonal) };
+	},
+
+	// Mütze per Sprache auf- oder absetzen. Entspricht der Wunsch der Jahreszeit, gilt wieder die Automatik.
+	setHat(on) {
+		const was = wearsHat(this.hat, this.config.seasonal);
+		this.hat = on === wearsHat(null, this.config.seasonal) ? null : on;
+		this.saveState();
+		this.sendSocketNotification("SF_AVATAR", this.figure());
+		this.sendSocketNotification("SF_EMOTION", on ? "freude" : "verschmitzt");
+		this.say(on === was ? (on ? "Die hab ich doch schon auf." : "Ich trag doch gar keine.") : on ? "Steht mir, oder?" : "Na gut, Mütze ab.", false);
 	},
 
 	// Figur wechseln: Aussehen, Stimme und Charakter. Der Gesprächsverlauf gehört zur alten Figur.
@@ -297,19 +320,34 @@ module.exports = NodeHelper.create({
 			this.say("Ich bin doch schon da.", false);
 			return;
 		}
-		this.persona = persona(avatar, this.config.names);
-		Log.info(`[MMM-SpeakingFace] Figur gewechselt: ${this.persona.name}`);
-		fs.writeFile(STATE_FILE, JSON.stringify({ avatar, config: this.config.avatar }), () => {});
-		this.history = [];
-		this.sendSocketNotification("SF_AVATAR", this.persona);
-		this.send({ cmd: "voice", model: this.persona.voice });
-		this.sendSocketNotification("SF_EMOTION", "freude");
-		this.say(avatar === "female" ? `Hallo, ich bin ${this.persona.name}. Schön, dich zu sehen.` : `Hi, ${this.persona.name} hier. Was gibt's?`, false);
-		this.prewarm();
+		if (this.afterSpeech) return; // ein Wechsel läuft schon
+		// Die alte Figur verabschiedet sich mit ihrer Stimme, erst danach wechseln Gesicht und Stimme
+		const next = persona(avatar, this.config.names);
+		const go = () => {
+			clearTimeout(this.switchTimer);
+			this.afterSpeech = null;
+			this.persona = next;
+			Log.info(`[MMM-SpeakingFace] Figur gewechselt: ${next.name}`);
+			this.saveState();
+			this.history = [];
+			this.sendSocketNotification("SF_AVATAR", this.figure());
+			this.send({ cmd: "voice", model: next.voice });
+			this.sendSocketNotification("SF_EMOTION", "freude");
+			this.say(line("hello", next, old), false);
+			this.prewarm();
+		};
+		const old = this.persona;
+		this.afterSpeech = go;
+		this.switchTimer = setTimeout(go, 6000); // falls der Abschied nie zu Ende gemeldet wird
+		this.sendSocketNotification("SF_EMOTION", "zwinkern");
+		this.say(line("bye", old, next), false);
 	},
 
 	prewarm() {
-		this.send({ cmd: "prewarm", texts: [...GESTURE_SAYINGS(), "Timer aus.", "Alles klar, Timer ist aus.", "Dein Timer ist abgelaufen.", "Gern geschehen.", "Es läuft gerade kein Timer.", "Wie lange soll der Timer laufen?"] });
+		// Auch die Abschiedssätze der aktuellen Figur: so beginnt der Wechsel ohne Wartezeit
+		const other = persona(this.persona.avatar === "female" ? "male" : "female", this.config.names);
+		const byes = PERSONAS[this.persona.avatar].bye.map((b) => b.replace("{other}", other.name));
+		this.send({ cmd: "prewarm", texts: [...byes, ...GESTURE_SAYINGS(), "Timer aus.", "Alles klar, Timer ist aus.", "Dein Timer ist abgelaufen.", "Gern geschehen.", "Es läuft gerade kein Timer.", "Wie lange soll der Timer laufen?"] });
 	},
 
 	setupClaude() {
@@ -372,7 +410,10 @@ module.exports = NodeHelper.create({
 				this.pauseGestures(true, true);
 				this.sendSocketNotification("SF_SPEAK", ev);
 				break;
-			case "speak_end": this.sendSocketNotification("SF_SPEAK_END", {}); break;
+			case "speak_end":
+				this.sendSocketNotification("SF_SPEAK_END", {});
+				if (this.afterSpeech) this.afterSpeech();
+				break;
 			default: break;
 		}
 	},
@@ -384,6 +425,11 @@ module.exports = NodeHelper.create({
 		const sw = parseSwitch(question, this.config.names);
 		if (sw) {
 			this.switchAvatar(sw === "toggle" ? (this.persona.avatar === "female" ? "male" : "female") : sw);
+			return;
+		}
+		const hat = parseHat(question);
+		if (hat !== null) {
+			this.setHat(hat);
 			return;
 		}
 		if (this.handleReminder(question)) return;
@@ -435,7 +481,7 @@ module.exports = NodeHelper.create({
 					emotionDone = true;
 				}
 			}
-			for (const em of pending.matchAll(/\[(neutral|freude|verschmitzt|ueberrascht|nachdenklich|besorgt|traurig)\]/gi)) {
+			for (const em of pending.matchAll(EMOTION_TAG)) {
 				this.sendSocketNotification("SF_EMOTION", em[1].toLowerCase());
 			}
 			pending = pending.replace(/\[[^\]]*\]/g, "");
@@ -668,7 +714,7 @@ module.exports = NodeHelper.create({
 	},
 
 	systemPrompt(when) {
-		const parts = [systemPrompt(this.persona), `Jetzt: ${when}${this.config.location ? `, Ort: ${this.config.location}` : ""}.`];
+		const parts = [systemPrompt(this.persona, wearsHat(this.hat, this.config.seasonal)), `Jetzt: ${when}${this.config.location ? `, Ort: ${this.config.location}` : ""}.`];
 		if (this.memory.length) parts.push(`GEDÄCHTNIS: ${this.memory.map((m) => m.fact).join("; ")}`);
 		if (this.context) parts.push(`KONTEXT:\n${this.context}`);
 		return parts.join("\n");

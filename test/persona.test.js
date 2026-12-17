@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { parseSwitch, persona, systemPrompt } = require("../lib/persona");
+const { EMOTIONS, parseSwitch, parseHat, wearsHat, persona, systemPrompt, line } = require("../lib/persona");
+const { readFileSync } = require("node:fs");
 
 test("Figur per Sprache wechseln", () => {
 	assert.equal(parseSwitch("Wechsel zu Jonas"), "male");
@@ -33,4 +34,36 @@ test("Stimme und Charakter je Figur", () => {
 	assert.equal(persona("female", { female: "Lena" }).name, "Lena");
 	assert.match(systemPrompt(persona("female")), /^Du bist Mira\b/);
 	assert.match(systemPrompt(persona("female")), /wechsel zu Jonas/);
+});
+
+test("jede wählbare Mimik hat einen Morph-Satz", () => {
+	const src = readFileSync(`${__dirname}/../lib/avatar.js`, "utf8");
+	const block = src.slice(src.indexOf("export const EMOTION_MORPHS"), src.indexOf("};", src.indexOf("export const EMOTION_MORPHS")));
+	for (const e of EMOTIONS) assert.match(block, new RegExp(`\\b${e}:`), e);
+	assert.match(systemPrompt(persona("female")), /lachen, verschmitzt, zwinkern/);
+});
+
+test("Abschied und Begrüßung beim Wechsel nennen die richtigen Namen", () => {
+	const mira = persona("female");
+	const jonas = persona("male", { male: "Ben" });
+	assert.match(line("bye", mira, jonas), /Ben/);
+	assert.match(line("hello", jonas, mira), /Ben/);
+	assert.doesNotMatch(line("bye", mira, jonas), /[{}]/);
+});
+
+test("Weihnachtsmütze per Sprache und nach Jahreszeit", () => {
+	assert.equal(parseHat("Setz die Mütze ab"), false);
+	assert.equal(parseHat("nimm die weihnachts mütze runter"), false);
+	assert.equal(parseHat("Mütze auf!"), true);
+	assert.equal(parseHat("setz die mütze wieder auf"), true);
+	assert.equal(parseHat("schöne mütze"), null);
+	assert.equal(parseHat("wie sieht eine mütze aus die man im winter auf dem kopf trägt"), null);
+	assert.equal(parseHat("wie wird das wetter"), null);
+	assert.equal(wearsHat(null, true, new Date(2026, 11, 17)), true);
+	assert.equal(wearsHat(null, true, new Date(2026, 11, 27)), false);
+	assert.equal(wearsHat(null, false, new Date(2026, 11, 17)), false);
+	assert.equal(wearsHat(false, true, new Date(2026, 11, 17)), false);
+	assert.equal(wearsHat(true, true, new Date(2026, 6, 1)), true);
+	assert.match(systemPrompt(persona("female"), true), /Weihnachtsmütze/);
+	assert.doesNotMatch(systemPrompt(persona("female")), /Weihnachtsmütze/);
 });

@@ -11,7 +11,7 @@ MALE = {
     "build": {"averagemuscle": 0.8, "maxmuscle": 0.2},
     "weight": {"averageweight": 0.85, "minweight": 0.15},
     # langes, kantiges Gesicht, hohe Wangenknochen, kräftiger Kiefer, gerade Nase,
-    # tiefliegende dunkle Augen, gerade tiefe Brauen, volle Unterlippe
+    # tiefliegende dunkle Augen (offen genug, dass man Iris und Glanzlicht sieht), gerade tiefe Brauen, volle Unterlippe
     "face": {
         "head/head-oval": 0.35, "head/head-rectangular": 0.35, "head/head-scale-vert-incr": 0.15,
         "head/head-scale-horiz-decr": 0.1,
@@ -20,10 +20,10 @@ MALE = {
         "cheek/l-cheek-bones-incr": 0.6, "cheek/r-cheek-bones-incr": 0.6,
         "cheek/l-cheek-volume-decr": 0.45, "cheek/r-cheek-volume-decr": 0.45,
         "cheek/l-cheek-inner-decr": 0.3, "cheek/r-cheek-inner-decr": 0.3,
-        "eyes/l-eye-height2-decr": 0.2, "eyes/r-eye-height2-decr": 0.2,
         "eyes/l-eye-bag-decr": 0.4, "eyes/r-eye-bag-decr": 0.4,
         "eyes/l-eye-push1-in": 0.25, "eyes/r-eye-push1-in": 0.25,
-        "eyes/l-eye-eyefold-down": 0.25, "eyes/r-eye-eyefold-down": 0.25,
+        "eyes/l-eye-eyefold-down": 0.08, "eyes/r-eye-eyefold-down": 0.08,
+        "eyes/l-eye-scale-incr": 0.12, "eyes/r-eye-scale-incr": 0.12,
         "eyes/l-eye-corner2-up": 0.1, "eyes/r-eye-corner2-up": 0.1,
         "nose/nose-scale-vert-incr": 0.2, "nose/nose-point-width-decr": 0.25, "nose/nose-hump-decr": 0.25,
         "nose/nose-width1-decr": 0.15, "nose/nose-flaring-decr": 0.2,
@@ -38,6 +38,8 @@ MALE = {
     "lashes": "eyelashes01",
     "skin": "middleage_caucasian_male/middleage_lightskinned_male_diffuse.png",
     "eye": "brown_eye.png",
+    # Iris natürlicher: dunkler, weniger gesättigt, Rotstich Richtung Braun (ImageMagick -modulate Helligkeit,Sättigung,Farbton)
+    "eye_tex": ["-modulate", "82,62,107"],
     "beard": True,
     # Kurzhaar-Schalen: Dicke in dm, Kämmrichtung (x zur Seite, y, z), Haarfarbe dunkel/hell (linear RGB)
     "shell": {"thickness": 0.075, "comb": (1.0, -0.6, -0.5), "side": True},
@@ -82,7 +84,9 @@ FEMALE = {
     "brows": os.environ.get("SF_BROWS", "eyebrow010"),
     "lashes": "eyelashes02",
     "skin": os.environ.get("SF_SKIN", "young_caucasian_female2/young_lightskinned_female_diffuse2.png"),
-    "eye": "brownlight_eye.png",
+    "eye": os.environ.get("SF_EYE", "green_eye.png"),
+    # graugrün statt leuchtend: weniger Sättigung, etwas dunkler
+    "eye_tex": ["-modulate", os.environ.get("SF_EYE_MOD", "88,45,96")],
     "beard": False,
     # nach hinten gekämmt (Zopf), etwas mehr Volumen
     "shell": None,
@@ -92,7 +96,8 @@ FEMALE = {
     "card_sheen": 0.12,
     "card_roughness": 0.85,
     "card_specular": 0.35,
-    "scalp_darken": 0.45,
+    "scalp_darken": 0.93,
+    "lip_tint": "#f6dcd8",  # Lippen eine Spur rosiger
     "brow_tint": "#3a2416",
 }
 

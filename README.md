@@ -10,10 +10,12 @@ Wake word, speech recognition, voice, gaze and gestures all run locally on the R
 
 - **Local wake word** with [Vosk](https://alphacephei.com/vosk/): a small grammar listens all the time at almost no CPU cost, a second free-text pass confirms the phrase before the mirror reacts. This keeps false triggers from TV or conversations low.
 - **Answers from Claude** (`claude-haiku-5-5` by default), streamed and spoken sentence by sentence, so the first words play about two seconds after you stop talking on a Raspberry Pi 4.
-- **Two characters, switchable by voice**: Mira (female head, `de_DE-kerstin-medium` voice) and Jonas (male head, `de_DE-thorsten-medium` voice). Each has its own personality. Say “Wechsel zu Jonas”, “Wechsel zur Frau” or just “Wechseln”. Both voices stay loaded, so the switch takes effect at once.
+- **Two characters, switchable by voice**: Mira (female head, `de_DE-kerstin-medium` voice) and Jonas (male head, `de_DE-thorsten-medium` voice). Each has its own personality. Say “Wechsel zu Jonas”, “Wechsel zur Frau” or just “Wechseln”. Both voices stay loaded: the one that leaves says goodbye, then the other takes over.
 - **Local voice** with [Piper](https://github.com/OHF-Voice/piper1-gpl), lip sync from Piper's phonemes.
-- **Realistic head** rendered with three.js: morph targets for visemes and facial expressions, blinking, saccades, emotion tags from Claude.
-- **Gaze and gestures** (optional) with the Pi camera: the face looks at you; thumbs up/down, peace, rock/horns, middle finger, fist, waving and “index finger up” (= listen without wake word) get local reactions.
+- **Realistic head** rendered with three.js: morph targets for visemes and facial expressions, eyes with lid shadow and catchlight, skin with pores, natural blinking and wandering gaze, brows and nods on stressed syllables.
+- **Expressions chosen by Claude** per answer: joy, laughing, mischievous, winking, surprised, sceptical, thoughtful, annoyed (with an eye roll), worried, sad.
+- **Gaze and gestures** (optional) with the Pi camera: the face looks at you; thumbs up/down, peace, rock/horns (head-banging), middle finger (eye roll), fist, waving and “index finger up” (= listen without wake word) get local reactions.
+- **Small extras**: a Santa hat in December (or any time: “Mütze auf”, “Mütze ab”), and a sleepy face with the occasional yawn at night.
 - **Timers, reminders and the Bring! shopping list** by voice, parsed locally without API calls.
 - **Short memory**: tell the mirror something about yourself and it remembers it in `~/.mm-voice-memory.json`.
 - **Motion sensor** (optional): screen off after a while without motion, back on with motion, wake word or gesture.
@@ -84,6 +86,8 @@ Add the module to `config/config.js`:
 | `camera` | `false` | Use the Pi camera for gaze and gestures |
 | `gestures` | `true` | Recognise hand gestures (needs `camera`) |
 | `cameraDebug` | `false` | Show a small camera preview below the face |
+| `seasonal` | `true` | Santa hat from 1 to 26 December. “Mütze ab” / “Mütze auf” overrides it for the rest of the year |
+| `sleepy` | `true` | Heavy eyelids between 23:00 and 5:00 and an occasional yawn when woken |
 | `pirGpio` | `0` | GPIO of a PIR motion sensor, `0` = off |
 | `pirTimeout` | `120000` | Screen off after this time without motion |
 | `screenOutput` | `"HDMI-A-1"` | Wayland output switched by `wlopm` |
