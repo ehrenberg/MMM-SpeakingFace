@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.0] - 2026-12-17
+
+### Added
+
+- Female head (Mira) with long hair as the new default, next to the male head (Jonas)
+- Switch between the two by voice (“Wechsel zu Jonas”, “Wechsel zur Frau”, “Wechseln”) or with the `avatar` option; look, voice and personality change together
+- Female voice `de_DE-kerstin-medium`; both voices are kept loaded, so switching needs no restart and no waiting
+- Personalities with a name, opinions and humour; options `avatar` and `names`
+- Livelier face: slight resting smile, head tilt while listening and thinking, a smile after speaking
+
+### Changed
+
+- Head models moved to `model/female` and `model/male`
+- The build scripts take the look from `tools/avatar-build/profiles.py`
+- Answers are requested without model thinking: the first words come sooner and an answer can no longer be cut off by the token limit
+- The recognised question is written to the log
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -36,5 +53,6 @@ First public release (previously a private module called MMM-MirrorFace).
 
 - The unused `gaze.py` (replaced by `vision.py`).
 
+[1.2.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.0.0

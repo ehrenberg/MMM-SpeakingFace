@@ -11,6 +11,7 @@ const path = require("node:path");
 const readline = require("node:readline");
 const { parseCommand, parseDuration, speakDuration, TimerStore } = require("./lib/timers");
 const { parseReminder, speakWhen, parseShopping } = require("./lib/reminders");
+const { persona, systemPrompt, parseSwitch } = require("./lib/persona");
 
 function readEnvFile(file) {
 	const env = {};
@@ -41,15 +42,8 @@ for (const lvl of ["info", "warn", "error"]) {
 
 const MEMORY_FILE = path.join(os.homedir(), ".mm-voice-memory.json");
 
-const SYSTEM_PROMPT = `Du bist der Spiegelgeist, die Stimme eines smarten Spiegels in einer Wohnung.
-Sprich natürlich, freundlich und direkt, wie ein aufmerksamer Mitbewohner, ohne Märchen- oder Rollenspielton.
-Antworte kurz: meist ein bis zwei Sätze, nur wenn die Frage es wirklich braucht mehr. Keine Listen, keine Formatierung, keine Emojis, denn die Antwort wird vorgelesen. Schreib Zahlen und Uhrzeiten so, wie man sie spricht.
-Die Infos unter KONTEXT (Wetter, Termine, Abfall, Abfahrten) erwähnst du nur, wenn die Frage danach fragt oder es direkt dazu passt, etwa Regen bei der Frage nach einem Spaziergang. Sonst lässt du sie weg.
-Format jeder Antwort: [gefühl] Antworttext
-Gefühl ist eins von: neutral, freude, verschmitzt, ueberrascht, nachdenklich, besorgt, traurig.
-Erzählt dir jemand etwas Dauerhaftes über sich (Name, Vorlieben, Gewohnheiten) oder bittet dich, dir etwas zu merken, steht ganz am Ende zusätzlich [merken: kurzer Fakt]. Soll etwas vergessen werden: [vergessen: Stichwort].
-Beispiel: [freude] Gut, merke ich mir. [merken: trinkt morgens gern grünen Tee]
-Erwähne die Tags nie im Antworttext.`;
+// Welche Figur zuletzt per Sprache gewählt wurde. Ändert sich "avatar" in der config, gilt wieder die config.
+const STATE_FILE = path.join(os.homedir(), ".mm-voice-state.json");
 
 // Antworten auf Gesten (lokal, ohne API-Kosten). Werden beim Start vorab gesprochen und zwischengespeichert.
 function gestureReplies() {
@@ -265,8 +259,13 @@ module.exports = NodeHelper.create({
 	},
 
 	socketNotificationReceived(notification, payload) {
-		if (notification === "SF_CONFIG" && !this.config) {
+		if (notification === "SF_CONFIG" && this.config) {
+			this.sendSocketNotification("SF_AVATAR", this.persona); // Anzeige neu geladen
+		} else if (notification === "SF_CONFIG") {
 			this.config = payload;
+			this.persona = persona(this.loadAvatarChoice(), payload.names);
+			Log.info(`[MMM-SpeakingFace] Figur: ${this.persona.name} (${this.persona.avatar})`);
+			this.sendSocketNotification("SF_AVATAR", this.persona);
 			this.setupClaude();
 			this.startTimers();
 			this.startVoice();
@@ -283,6 +282,36 @@ module.exports = NodeHelper.create({
 		}
 	},
 
+	loadAvatarChoice() {
+		try {
+			const st = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+			if (st.config === this.config.avatar && st.avatar) return st.avatar;
+		} catch { /* noch nichts gewählt */ }
+		return this.config.avatar;
+	},
+
+	// Figur wechseln: Aussehen, Stimme und Charakter. Der Gesprächsverlauf gehört zur alten Figur.
+	switchAvatar(avatar) {
+		if (avatar === this.persona.avatar) {
+			this.sendSocketNotification("SF_EMOTION", "verschmitzt");
+			this.say("Ich bin doch schon da.", false);
+			return;
+		}
+		this.persona = persona(avatar, this.config.names);
+		Log.info(`[MMM-SpeakingFace] Figur gewechselt: ${this.persona.name}`);
+		fs.writeFile(STATE_FILE, JSON.stringify({ avatar, config: this.config.avatar }), () => {});
+		this.history = [];
+		this.sendSocketNotification("SF_AVATAR", this.persona);
+		this.send({ cmd: "voice", model: this.persona.voice });
+		this.sendSocketNotification("SF_EMOTION", "freude");
+		this.say(avatar === "female" ? `Hallo, ich bin ${this.persona.name}. Schön, dich zu sehen.` : `Hi, ${this.persona.name} hier. Was gibt's?`, false);
+		this.prewarm();
+	},
+
+	prewarm() {
+		this.send({ cmd: "prewarm", texts: [...GESTURE_SAYINGS(), "Timer aus.", "Alles klar, Timer ist aus.", "Dein Timer ist abgelaufen.", "Gern geschehen.", "Es läuft gerade kein Timer.", "Wie lange soll der Timer laufen?"] });
+	},
+
 	setupClaude() {
 		const env = readEnvFile(path.join(os.homedir(), ".mm-voice.env"));
 		const apiKey = process.env.ANTHROPIC_API_KEY || env.ANTHROPIC_API_KEY;
@@ -297,7 +326,7 @@ module.exports = NodeHelper.create({
 
 	startVoice() {
 		const c = this.config;
-		const env = { ...process.env, MM_VOICE_MIC: c.mic, MM_VOICE_OUT: c.speaker, MM_VOICE_MODELS: c.modelDir.replace(/^~/, os.homedir()) };
+		const env = { ...process.env, MM_VOICE_MIC: c.mic, MM_VOICE_OUT: c.speaker, MM_VOICE_MODELS: c.modelDir.replace(/^~/, os.homedir()), MM_VOICE_TTS: this.persona.voice, MM_VOICE_ALT: persona(this.persona.avatar === "female" ? "male" : "female").voice };
 		const py = c.python.replace(/^~/, os.homedir());
 		this.proc = spawn(py, ["-u", path.join(__dirname, "python", "voice.py")], { env, stdio: ["pipe", "pipe", "pipe"] });
 		readline.createInterface({ input: this.proc.stdout }).on("line", (l) => this.onVoice(l));
@@ -322,7 +351,7 @@ module.exports = NodeHelper.create({
 		switch (ev.event) {
 			case "ready":
 				Log.info("[MMM-SpeakingFace] Sprach-Daemon bereit");
-				this.send({ cmd: "prewarm", texts: [...GESTURE_SAYINGS(), "Timer aus.", "Alles klar, Timer ist aus.", "Dein Timer ist abgelaufen.", "Gern geschehen.", "Es läuft gerade kein Timer.", "Wie lange soll der Timer laufen?"] });
+				this.prewarm();
 				break;
 			case "wake":
 				this.stopRinging();
@@ -351,6 +380,12 @@ module.exports = NodeHelper.create({
 	async answer(question) {
 		this.sendSocketNotification("SF_TEXT", { question });
 		this.sendSocketNotification("SF_STATE", { state: "thinking" });
+		Log.info(`[MMM-SpeakingFace] Frage: ${question}`);
+		const sw = parseSwitch(question, this.config.names);
+		if (sw) {
+			this.switchAvatar(sw === "toggle" ? (this.persona.avatar === "female" ? "male" : "female") : sw);
+			return;
+		}
 		if (this.handleReminder(question)) return;
 		if (await this.handleShopping(question)) return;
 		if (this.handleTimer(question)) return;
@@ -442,6 +477,9 @@ module.exports = NodeHelper.create({
 				model: this.config.model,
 				max_tokens: this.config.maxTokens,
 				output_config: { effort: "low" },
+				// Ohne Nachdenken: kurze Plauderantworten brauchen es nicht, der erste Ton kommt früher,
+				// und das Nachdenken zählt sonst auf maxTokens und kann die Antwort abschneiden
+				thinking: { type: "disabled" },
 				system: this.systemPrompt(when),
 				messages
 			});
@@ -630,7 +668,7 @@ module.exports = NodeHelper.create({
 	},
 
 	systemPrompt(when) {
-		const parts = [SYSTEM_PROMPT, `Jetzt: ${when}${this.config.location ? `, Ort: ${this.config.location}` : ""}.`];
+		const parts = [systemPrompt(this.persona), `Jetzt: ${when}${this.config.location ? `, Ort: ${this.config.location}` : ""}.`];
 		if (this.memory.length) parts.push(`GEDÄCHTNIS: ${this.memory.map((m) => m.fact).join("; ")}`);
 		if (this.context) parts.push(`KONTEXT:\n${this.context}`);
 		return parts.join("\n");

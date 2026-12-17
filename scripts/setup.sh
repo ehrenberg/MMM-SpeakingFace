@@ -6,7 +6,7 @@ set -euo pipefail
 BASE="${MM_VOICE_HOME:-$HOME/mm-voice}"
 MODELS="$BASE/models"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-PIPER="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium"
+PIPER="https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE"
 
 echo "Systempakete"
 sudo apt-get install -y alsa-utils python3-venv python3-gpiozero python3-picamera2 python3-opencv opencv-data wlopm unzip
@@ -23,8 +23,11 @@ if [ ! -d vosk-model-small-de-0.15 ]; then
 	curl -fL -o vosk.zip https://alphacephei.com/vosk/models/vosk-model-small-de-0.15.zip
 	unzip -q vosk.zip && rm vosk.zip
 fi
-for f in de_DE-thorsten-medium.onnx de_DE-thorsten-medium.onnx.json; do
-	[ -f "$f" ] || { echo "Piper-Stimme $f"; curl -fL -o "$f" "$PIPER/$f"; }
+# je eine Stimme für die Frau (Kerstin) und den Mann (Thorsten)
+for v in kerstin thorsten; do
+	for f in "de_DE-$v-medium.onnx" "de_DE-$v-medium.onnx.json"; do
+		[ -f "$f" ] || { echo "Piper-Stimme $f"; curl -fL -o "$f" "$PIPER/$v/medium/$f"; }
+	done
 done
 
 if [ "${1:-}" != "--no-vision" ]; then

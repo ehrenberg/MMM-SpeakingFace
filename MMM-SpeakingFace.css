@@ -5,9 +5,16 @@
 	transition: none;
 }
 
+.sf-stage {
+	position: relative;
+}
+
+/* beim Wechsel der Figur liegen kurz zwei Bilder übereinander */
 .sf-stage canvas {
-	display: block;
-	margin: 0 auto;
+	position: absolute;
+	top: 0;
+	left: 50%;
+	transform: translateX(-50%);
 }
 
 .sf-question {

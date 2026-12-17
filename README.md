@@ -10,7 +10,8 @@ Wake word, speech recognition, voice, gaze and gestures all run locally on the R
 
 - **Local wake word** with [Vosk](https://alphacephei.com/vosk/): a small grammar listens all the time at almost no CPU cost, a second free-text pass confirms the phrase before the mirror reacts. This keeps false triggers from TV or conversations low.
 - **Answers from Claude** (`claude-haiku-5-5` by default), streamed and spoken sentence by sentence, so the first words play about two seconds after you stop talking on a Raspberry Pi 4.
-- **Local voice** with [Piper](https://github.com/OHF-Voice/piper1-gpl) (`de_DE-thorsten-medium`), lip sync from Piper's phonemes.
+- **Two characters, switchable by voice**: Mira (female head, `de_DE-kerstin-medium` voice) and Jonas (male head, `de_DE-thorsten-medium` voice). Each has its own personality. Say “Wechsel zu Jonas”, “Wechsel zur Frau” or just “Wechseln”. Both voices stay loaded, so the switch takes effect at once.
+- **Local voice** with [Piper](https://github.com/OHF-Voice/piper1-gpl), lip sync from Piper's phonemes.
 - **Realistic head** rendered with three.js: morph targets for visemes and facial expressions, blinking, saccades, emotion tags from Claude.
 - **Gaze and gestures** (optional) with the Pi camera: the face looks at you; thumbs up/down, peace, rock/horns, middle finger, fist, waving and “index finger up” (= listen without wake word) get local reactions.
 - **Timers, reminders and the Bring! shopping list** by voice, parsed locally without API calls.
@@ -65,6 +66,8 @@ Add the module to `config/config.js`:
 
 | Option | Default | Description |
 | --- | --- | --- |
+| `avatar` | `"female"` | Character shown at start: `"female"` or `"male"`. A switch by voice is remembered in `~/.mm-voice-state.json` until this option changes |
+| `names` | `{ female: "Mira", male: "Jonas" }` | Names of the two characters. Pick names the speech model knows, otherwise switching by name does not work (switching with “Mann”/“Frau” always does) |
 | `size` | `500` | Size of the face in pixels |
 | `renderScale` | `0.8` | Internal render resolution, lower is faster |
 | `mic` | `"plughw:CARD=USB"` | ALSA capture device. `"file:/path.wav"` plays a WAV file instead (for tests) |
@@ -94,7 +97,7 @@ The voice can be tuned with environment variables of the MagicMirror service: `M
 
 1. The wake word grammar triggers, then the last four seconds of audio are decoded freely. Only if that contains “Spiegel…” and “Wand” does the face wake up. Rejected candidates are logged.
 2. The question is recognised locally. It ends after 0.75 s of silence.
-3. Timers, reminders, shopping list and a few fixed phrases are handled locally. Everything else goes to Claude together with the date, place, remembered facts and the context of other modules.
+3. Timers, reminders, shopping list, switching the character and a few fixed phrases are handled locally. Everything else goes to Claude together with the date, place, remembered facts and the context of other modules.
 4. The answer is streamed. The first two chunks may end at a comma so the first sound comes quickly, later chunks are whole sentences because Piper sounds more natural that way.
 5. Only when the answer ends with a question does the mirror keep listening for five seconds without the wake word.
 
@@ -120,10 +123,10 @@ uvx ruff check python tools
 uvx --with audioop-lts pytest -q test
 ```
 
-GitHub Actions runs the same checks plus [gitleaks](https://github.com/gitleaks/gitleaks) over the whole history. The head model in `model/` is built with the scripts in `tools/avatar-build`.
+GitHub Actions runs the same checks plus [gitleaks](https://github.com/gitleaks/gitleaks) over the whole history. The head models in `model/female` and `model/male` are built with the scripts in `tools/avatar-build` (`SF_PROFILE=female` or `male`, looks are defined in `profiles.py`).
 
 ## Credits and licenses
 
 - Code: MIT, see [LICENSE.md](LICENSE.md)
 - Head model and textures: built from [MakeHuman](http://www.makehumancommunity.org/) CC0 assets
-- [three.js](https://threejs.org/) (MIT), [Vosk](https://alphacephei.com/vosk/) (Apache 2.0), [Piper](https://github.com/OHF-Voice/piper1-gpl) with the [Thorsten voice](https://github.com/thorstenMueller/Thorsten-Voice) (CC0), [MediaPipe](https://ai.google.dev/edge/mediapipe) (Apache 2.0)
+- [three.js](https://threejs.org/) (MIT), [Vosk](https://alphacephei.com/vosk/) (Apache 2.0), [Piper](https://github.com/OHF-Voice/piper1-gpl) with the [Thorsten voice](https://github.com/thorstenMueller/Thorsten-Voice) (CC0) and the Kerstin voice (CC0), [MediaPipe](https://ai.google.dev/edge/mediapipe) (Apache 2.0)

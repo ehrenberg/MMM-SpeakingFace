@@ -32,6 +32,7 @@ MODELS = os.environ.get("MM_VOICE_MODELS", os.path.expanduser("~/mm-voice/models
 MIC = os.environ.get("MM_VOICE_MIC", "plughw:CARD=USB")
 OUT = os.environ.get("MM_VOICE_OUT", "default")
 VOICE = os.environ.get("MM_VOICE_TTS", "de_DE-thorsten-medium.onnx")
+VOICE_ALT = os.environ.get("MM_VOICE_ALT", "")  # zweite Stimme (andere Figur): wird im Hintergrund vorgeladen
 RATE = 16000
 CHUNK = 4000  # 125 ms
 
@@ -171,25 +172,36 @@ def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+def load_tts(name):
+    """Piper-Stimme mit eigener ONNX-Sitzung laden und aufwaermen."""
+    import onnxruntime as ort
+    from piper.config import PiperConfig
+    path = os.path.join(MODELS, name)
+    with open(path + ".json", encoding="utf-8") as f:
+        config = PiperConfig.from_dict(json.load(f))
+    # Volle Graph-Optimierung und 3 Threads sind auf dem Pi 4 gut doppelt so schnell wie die
+    # Voreinstellung und lassen einen Kern fuer die Anzeige frei
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = int(os.environ.get("MM_VOICE_THREADS", "3"))
+    so.inter_op_num_threads = 1
+    # Kein Warten im Leerlauf-Takt: Anzeige und Kamera teilen sich die Kerne mit der Stimme
+    so.add_session_config_entry("session.intra_op.allow_spinning", os.environ.get("MM_VOICE_SPIN", "0"))
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    tts = PiperVoice(session=ort.InferenceSession(path, sess_options=so, providers=["CPUExecutionProvider"]), config=config)
+    # Aufwaermen: der erste Durchlauf ist deutlich langsamer
+    for _ in tts.synthesize("Hallo, schön dich zu sehen.", syn_config=SYN):
+        pass
+    return tts
+
+
 class Voice:
     def __init__(self):
         SetLogLevel(-1)
         self.model = Model(os.path.join(MODELS, "vosk-model-small-de-0.15"))
-        self.tts = PiperVoice.load(os.path.join(MODELS, VOICE))
-        # Eigene ONNX-Sitzung: volle Graph-Optimierung und 3 Threads sind auf dem Pi 4
-        # gut doppelt so schnell wie die Voreinstellung und lassen einen Kern fuer die Anzeige frei
-        import onnxruntime as ort
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = int(os.environ.get("MM_VOICE_THREADS", "3"))
-        so.inter_op_num_threads = 1
-        # Kein Warten im Leerlauf-Takt: Anzeige und Kamera teilen sich die Kerne mit der Stimme
-        so.add_session_config_entry("session.intra_op.allow_spinning", os.environ.get("MM_VOICE_SPIN", "0"))
-        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        self.tts.session = ort.InferenceSession(os.path.join(MODELS, VOICE), sess_options=so,
-                                                providers=["CPUExecutionProvider"])
-        # Aufwaermen: der erste Durchlauf ist deutlich langsamer
-        for _ in self.tts.synthesize("Hallo, schön dich zu sehen.", syn_config=SYN):
-            pass
+        self.voice = VOICE
+        self.voices = {VOICE: load_tts(VOICE)}
+        self.tts = self.voices[VOICE]
+        self.voice_lock = threading.Lock()
         self.speaking = threading.Event()
         self.state = "idle"
         self.fed = False
@@ -378,8 +390,9 @@ class Voice:
     # damit der erste Satz schon klingt, waehrend der naechste noch entsteht.
     def synth_loop(self):
         # Kurze, wiederkehrende Sätze (Gesten, Timer) werden zwischengespeichert: dann klingt die Antwort sofort
-        cache = {}
+        caches = {}
         while True:
+            cache = caches.setdefault(self.voice, {})
             try:
                 text, last, followup = self.texts.get(timeout=0.3)
             except queue.Empty:
@@ -390,6 +403,11 @@ class Voice:
                     text, last, followup = self.prewarm.get_nowait()
                 except queue.Empty:
                     continue
+            if followup == "switch":  # andere Stimme (Avatar gewechselt)
+                if self.use_voice(text):
+                    self.voice, self.tts = text, self.voices[text]
+                    log("Stimme:", text)
+                continue
             if last is None:  # nur vorab berechnen
                 if text not in cache:
                     try:
@@ -418,6 +436,17 @@ class Voice:
                 log("TTS-Fehler:", e)
             if last:
                 self.audio.put((b"", 0, True, followup, []))
+
+    def use_voice(self, name):
+        """Stimme bereitstellen (laden, falls noch nicht geschehen). False, wenn das Modell fehlt."""
+        with self.voice_lock:
+            if name not in self.voices:
+                try:
+                    self.voices[name] = load_tts(name)
+                except Exception as e:  # noqa: BLE001
+                    log("Stimme nicht geladen:", name, e)
+                    return False
+        return True
 
     @staticmethod
     def render(chunk):
@@ -483,6 +512,8 @@ class Voice:
             elif c.get("cmd") == "prewarm":
                 for t in c.get("texts", []):
                     self.prewarm.put((t, None, None))
+            elif c.get("cmd") == "voice" and c.get("model"):
+                self.texts.put((c["model"], None, "switch"))
             elif c.get("cmd") == "chime":
                 self.audio.put((CHIME, CHIME_RATE, True, None, None))
         os._exit(0)
@@ -493,6 +524,9 @@ def main():
     for fn in (v.cmd_loop, v.synth_loop, v.play_loop):
         threading.Thread(target=fn, daemon=True).start()
     emit(event="ready")
+    if VOICE_ALT and VOICE_ALT != VOICE:
+        # zweite Stimme vorladen: dann dauert das Umschalten der Figur keine Sekunden
+        threading.Thread(target=v.use_voice, args=(VOICE_ALT,), daemon=True).start()
     v.mic_loop()
 
 

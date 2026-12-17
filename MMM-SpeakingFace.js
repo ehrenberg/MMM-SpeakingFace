@@ -4,6 +4,8 @@
  */
 Module.register("MMM-SpeakingFace", {
 	defaults: {
+		avatar: "female", // "female" oder "male"; per Sprache umschaltbar ("wechsel zu Jonas")
+		names: { female: "Mira", male: "Jonas" },
 		size: 500,
 		renderScale: 0.8, // interne Auflösung (spart Rechenzeit auf dem Pi)
 		mic: "plughw:CARD=USB",
@@ -151,20 +153,33 @@ Module.register("MMM-SpeakingFace", {
 		w.append(stage, cam, q, a);
 		outer.append(timers, w);
 		this.dom = { w, stage, q, a, cam, timers };
-		this.initScene(stage);
+		this.initScene();
 		return outer;
 	},
 
-	async initScene(stage) {
-		const THREE = await import(`/${this.file("node_modules/three/build/three.module.js")}`);
-		const { createAvatar, VISEME_MORPHS, EMOTION_MORPHS } = await import(`/${this.file("lib/avatar.js")}`);
-		let av;
+	// Kopf laden (beim Start und beim Wechsel der Figur). Der alte Kopf wird erst entsorgt, wenn der neue steht.
+	async loadAvatar() {
+		const want = this.persona && this.persona.avatar;
+		if (!this.lib || !want || want === this.avatarShown || this.avatarLoading) return;
+		this.avatarLoading = true;
 		try {
-			av = await createAvatar(THREE, stage, { size: this.config.size, pixelRatio: this.config.renderScale, base: `/${this.file("model")}` });
+			const av = await this.lib.createAvatar(this.THREE, this.dom.stage, { size: this.config.size, pixelRatio: this.config.renderScale, base: `/${this.file(`model/${want}`)}` });
+			if (this.av) this.av.dispose();
+			this.av = av;
+			this.avatarShown = want;
 		} catch (e) {
-			Log.error("[MMM-SpeakingFace] Avatar konnte nicht geladen werden", e);
-			return;
+			Log.error(`[MMM-SpeakingFace] Kopf ${want} konnte nicht geladen werden`, e);
+			this.avatarShown = want; // nicht endlos neu versuchen
 		}
+		this.avatarLoading = false;
+		this.loadAvatar(); // falls inzwischen erneut gewechselt wurde
+	},
+
+	async initScene() {
+		this.THREE = await import(`/${this.file("node_modules/three/build/three.module.js")}`);
+		this.lib = await import(`/${this.file("lib/avatar.js")}`);
+		const { VISEME_MORPHS, EMOTION_MORPHS } = this.lib;
+		this.loadAvatar();
 
 		let shown = this.config.hideWhenIdle ? 0 : 1;
 		let blinkAt = performance.now() + 2500;
@@ -172,6 +187,7 @@ Module.register("MMM-SpeakingFace", {
 		const curEmo = {};
 		const look = { x: 0, y: 0 };
 		let saccade = { x: 0, y: 0, until: 0 };
+		let tilt = 0;
 		const lerpSet = (cur, target, k) => {
 			for (const n in target) if (!(n in cur)) cur[n] = 0;
 			for (const n in cur) cur[n] += ((target[n] || 0) - cur[n]) * k;
@@ -186,7 +202,7 @@ Module.register("MMM-SpeakingFace", {
 			const target = !this.config.hideWhenIdle || this.state !== "idle" || camDebug ? 1 : 0;
 			shown += (target - shown) * 0.08;
 			this.dom.w.style.opacity = shown.toFixed(3);
-			if (shown < 0.01 && target === 0) return; // unsichtbar: nichts rendern
+			if ((shown < 0.01 && target === 0) || !this.av) return; // unsichtbar: nichts rendern
 			const s = t / 1000;
 
 			// Laut und Lautstärke -> Mundform
@@ -211,6 +227,9 @@ Module.register("MMM-SpeakingFace", {
 			lerpSet(curVis, visT, 0.5);
 			const speaking = !!this.speech;
 			const emoT = { ...(EMOTION_MORPHS[this.emotion] || {}) };
+			// Charakter: ein leichtes Grundlächeln, nach dem Sprechen kurz ein freundliches Nachlächeln
+			const smile = t < (this.smileUntil || 0) ? 0.32 : 0.1;
+			emoT["mouth-corner-puller"] = Math.max(emoT["mouth-corner-puller"] || 0, smile);
 			if (speaking) for (const n of ["mouth-corner-puller", "mouth-depression", "mouth-compression"]) if (emoT[n]) emoT[n] *= 0.55; // Mimik beim Sprechen dezenter
 			lerpSet(curEmo, emoT, 0.08);
 
@@ -227,6 +246,11 @@ Module.register("MMM-SpeakingFace", {
 				y: look.x * 0.28 + Math.sin(s * 0.5) * 0.03,
 				z: Math.sin(s * 0.3) * 0.015 + (this.emotion === "nachdenklich" ? 0.05 : 0)
 			};
+			// Kopfhaltung: beim Zuhören leicht geneigt und zugewandt, beim Nachdenken zur Seite gelegt
+			const listening = this.state === "listening" || this.state === "followup";
+			tilt += ((think ? 0.07 : listening ? -0.045 : 0) - tilt) * 0.05;
+			rot.z += tilt;
+			rot.x += listening ? 0.03 : 0;
 			let bob = Math.sin(s * 0.8) * 0.003;
 
 			// Reaktion auf Gesten: Nicken, Kopfschütteln, Zwinkern, Leuchtpuls
@@ -271,7 +295,7 @@ Module.register("MMM-SpeakingFace", {
 				this.fpsT = t;
 				this.fpsN = 0;
 			}
-			av.update({ emo, viseme: curVis, lookX: look.x, lookY: look.y, lid, winkR, glow: pulse + burst, headRot: rot, bob });
+			this.av.update({ emo, viseme: curVis, lookX: look.x, lookY: look.y, lid, winkR, glow: pulse + burst, headRot: rot, bob });
 		};
 		requestAnimationFrame(tick);
 	},
@@ -300,6 +324,11 @@ Module.register("MMM-SpeakingFace", {
 	},
 
 	socketNotificationReceived(n, payload) {
+		if (n === "SF_AVATAR") {
+			this.persona = payload;
+			if (this.dom) this.loadAvatar();
+			return;
+		}
 		if (!this.dom) return;
 		if (n === "SF_STATE") {
 			this.state = payload.state;
@@ -342,6 +371,7 @@ Module.register("MMM-SpeakingFace", {
 			for (const [vt, vc] of payload.visemes || []) this.speech.vis.push([payload.offset + vt, vc]);
 		} else if (n === "SF_SPEAK_END") {
 			this.speech = null;
+			this.smileUntil = performance.now() + 2500;
 		}
 		if (this.config.showText) {
 			this.dom.q.textContent = this.question ? `„${this.question}“` : "";

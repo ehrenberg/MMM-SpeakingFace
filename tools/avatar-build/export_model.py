@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Schreibt das Kopfmodell als head.json + head.bin + Texturen für MMM-SpeakingFace.
 
-Aufruf: export_model.py <build-out-dir> <asset-dir> <mpfb-data-dir> <ziel-dir>
+Aufruf: SF_PROFILE=male|female export_model.py <build-out-dir> <asset-dir> <mpfb-data-dir> <ziel-dir>
 """
 import json
 import os
@@ -10,6 +10,10 @@ import sys
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from profiles import PROFILES
+
+PROF = PROFILES[os.environ.get("SF_PROFILE", "male")]
 BUILD, ASSETS, DATA, DST = sys.argv[1:5]
 os.makedirs(DST, exist_ok=True)
 z = np.load(os.path.join(BUILD, "meshes.npz"))
@@ -65,7 +69,7 @@ front = smoothstep(-1.25, -0.85, rel[:, 2])                                    #
 # Lippen über die Farbe in der Hauttextur erkennen (rot statt hautfarben)
 from PIL import Image
 
-img = np.asarray(Image.open(f"{ASSETS}/skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png").convert("RGB").resize((512, 512)), np.float32) / 255
+img = np.asarray(Image.open(f"{ASSETS}/skins/{PROF['skin']}").convert("RGB").resize((512, 512)), np.float32) / 255
 uvp = np.clip((head["uv"] * 511).astype(int), 0, 511)
 rgb = img[511 - uvp[:, 1], uvp[:, 0]]
 red = rgb[:, 0] - (rgb[:, 1] + rgb[:, 2]) / 2
@@ -81,7 +85,7 @@ must = (smoothstep(-0.04, 0.02, rel[:, 1]) * (1 - smoothstep(0.2, 0.3, rel[:, 1]
 beard = np.clip(np.maximum(beard, must * 0.85) * lipmask * nosemask, 0, 1)
 # Oberlippenbart etwas lichter
 beard *= np.where((rel[:, 1] > 0.03) & (np.abs(rel[:, 0]) < 0.3), 0.85, 1.0)
-head["beard"] = beard.astype(np.float32)
+head["beard"] = (beard if PROF["beard"] else np.zeros_like(beard)).astype(np.float32)
 
 # Haaransatz: Kopfhaut nahe den Haaren dunkel tönen (Haarwurzeln), damit keine harte Kante entsteht
 hair_pts = meshes["Hair"]["pos"]
@@ -147,8 +151,11 @@ MATS = {
     "Teeth": {"map": "teeth.jpg", "kind": "teeth"},
     "Tongue": {"map": "tongue.jpg", "kind": "teeth"},
 }
-order = ["Head", "Teeth", "Tongue", "EyeL", "EyeR", "Brows", "Lashes"]
-out = {"meshes": [], "cut": (meta["cut"] - origin[1]) * S}
+order = ["Head", "Teeth", "Tongue", "EyeL", "EyeR", "Brows", "Lashes"] + (["Hair"] if PROF.get("cards") else [])
+out = {"meshes": [], "cut": (meta["cut"] - origin[1]) * S, "profile": PROF["gender"], "hairColor": PROF["hair_color"],
+       "cardColor": PROF.get("card_color", "#6e625a"), "cardSheen": PROF.get("card_sheen", 0.35),
+       "cardRoughness": PROF.get("card_roughness", 0.62), "cardSpecular": PROF.get("card_specular", 1.0),
+       "scalpDarken": PROF.get("scalp_darken", 0.97)}
 for name in order:
     m = meshes[name]
     pos = (m["pos"] - origin) * S
@@ -183,7 +190,9 @@ for name in order:
     print(name, len(pos), "verts", len(m["idx"]), "tris", len(e["morphs"]), "morphs")
 
 
-if os.environ.get("SF_HAIR", "shell") == "strands":
+if PROF["shell"] is None:
+    hp = None
+elif os.environ.get("SF_HAIR", "shell") == "strands":
     hp, ht, huv, hseed, hidx = hair_strands.ribbons(S_, rn_, width=float(os.environ.get("SF_HAIR_W", 0.018)))
     kind = "strands"
 else:
@@ -197,14 +206,15 @@ else:
     remap[used] = np.arange(len(used))
     base_p, base_n, base_s = P[used], Nh[used], sc[used]
     # Kämmrichtung: vom Mittelscheitel zur Seite und nach hinten unten
-    comb = np.stack([np.sign(base_p[:, 0] + 1e-6), -0.6 * np.ones(len(used)), -0.5 * np.ones(len(used))], 1)
+    cx, cy, cz = PROF["shell"]["comb"]
+    comb = np.stack([np.sign(base_p[:, 0] + 1e-6) * cx, cy * np.ones(len(used)), cz * np.ones(len(used))], 1)
     comb -= (comb * base_n).sum(1, keepdims=True) * base_n
     comb /= np.linalg.norm(comb, axis=1, keepdims=True) + 1e-9
     L = int(os.environ.get("SF_SHELLS", 5))
     hp_l, ht_l, huv_l, hidx_l = [], [], [], []
     for k in range(L):
         f = (k + 1) / L
-        off = 0.012 + 0.075 * f * (0.4 + 0.6 * base_s)
+        off = 0.012 + PROF["shell"]["thickness"] * f * (0.4 + 0.6 * base_s)
         hp_l.append(base_p + base_n * off[:, None] + comb * 0.02 * f * f)
         ht_l.append(comb)
         huv_l.append(np.stack([np.full(len(used), f), base_s], 1))
@@ -213,11 +223,12 @@ else:
     hidx = np.concatenate(hidx_l).astype(np.uint32)
     hseed = np.zeros(len(hp))
     kind = "shell"
-hp = (hp - origin) * S
-out["meshes"].append({"name": "Strands", "kind": kind,
-                      "position": add(hp, np.float32), "tangent": add(ht, np.float32), "uv": add(huv, np.float32),
-                      "seed": add(hseed, np.float32), "index": add(hidx, np.uint32), "morphs": {}})
-print("Strands", len(hp), "verts", len(hidx), "tris")
+if hp is not None:
+    hp = (hp - origin) * S
+    out["meshes"].append({"name": "Strands", "kind": kind,
+                          "position": add(hp, np.float32), "tangent": add(ht, np.float32), "uv": add(huv, np.float32),
+                          "seed": add(hseed, np.float32), "index": add(hidx, np.uint32), "morphs": {}})
+    print("Strands", len(hp), "verts", len(hidx), "tris")
 
 open(os.path.join(DST, "head.bin"), "wb").write(bytes(blob))
 json.dump(out, open(os.path.join(DST, "head.json"), "w"))
@@ -230,13 +241,13 @@ def tex(src, dst, size, extra=()):
 
 
 A = ASSETS
-tex(f"{A}/skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png", "skin.jpg", 1024, ["-quality", "88"])
+tex(f"{A}/skins/{PROF['skin']}", "skin.jpg", 1024, ["-quality", "88"])
 # Haare: dunkelbraun-schwarz einfärben, Alpha behalten
-tex(f"{A}/hair/long01/long01_diffuse.png", "hair.png", 1024,
-    ["-channel", "RGB", "-modulate", "70,50,100", "-sigmoidal-contrast", "4x40%", "-fill", "#1a120c", "-colorize", "30%", "+channel"])
-tex(f"{A}/eyebrows/eyebrow012/eyebrow012.png", "brows.png", 256, ["-channel", "RGB", "-fill", "#140e0a", "-colorize", "70%", "+channel"])
-tex(f"{A}/eyelashes/eyelashes01/eyelashes01.png", "lashes.png", 256)
-tex(f"{A}/eyes/materials/brown_eye.png", "eye.jpg", 512, ["-background", "white", "-flatten", "-quality", "90"])
+tex(f"{A}/hair/{PROF['hair_proxy']}/{PROF['hair_proxy']}_diffuse.png", "hair.png", 1024,
+    ["-channel", "RGB", *PROF["hair_tex"], "+channel"])
+tex(f"{A}/eyebrows/{PROF['brows']}/{PROF['brows']}.png", "brows.png", 256, ["-channel", "RGB", "-fill", PROF["brow_tint"], "-colorize", "70%", "+channel"])
+tex(f"{A}/eyelashes/{PROF['lashes']}/{PROF['lashes']}.png", "lashes.png", 256)
+tex(f"{A}/eyes/materials/{PROF['eye']}", "eye.jpg", 512, ["-background", "white", "-flatten", "-quality", "90"])
 tex(f"{A}/teeth/teeth_base/teeth.png", "teeth.jpg", 256, ["-background", "#d8cfc4", "-flatten"])
 tex(f"{A}/tongue/tongue01/tongue01_diffuse.png", "tongue.jpg", 128)
 print("textures ok")

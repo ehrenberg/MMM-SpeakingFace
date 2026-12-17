@@ -5,7 +5,7 @@ Nur Daten werden gelesen (Basismesh, Targets, Proxy-Meshes, Texturen),
 kein fremder Code ausgeführt. Ergebnis: ein Kopf mit Hals, Haaren,
 Brauen, Wimpern, Augen, Zähnen, Zunge und Morph-Targets für Mimik und Lippen.
 
-Aufruf: build_head.py <mpfb-data-dir> <asset-dir> <out-dir>
+Aufruf: SF_PROFILE=male|female build_head.py <mpfb-data-dir> <asset-dir> <out-dir>
 """
 import gzip
 import json
@@ -56,42 +56,20 @@ def target(rel):
     return d
 
 
-# ---------- Figur: Mann um die 40, markantes Gesicht ----------
-age_young, age_old = 0.76, 0.24
-race = {"caucasian": 0.85, "asian": 0.15}
-mods = []
-for r, rw in race.items():
-    mods += [(f"macrodetails/{r}-male-young", rw * age_young), (f"macrodetails/{r}-male-old", rw * age_old)]
-for a, aw in (("young", age_young), ("old", age_old)):
-    for m, mw in (("averagemuscle", 0.8), ("maxmuscle", 0.2)):
-        for w, ww in (("averageweight", 0.85), ("minweight", 0.15)):
-            mods.append((f"macrodetails/universal-male-{a}-{m}-{w}", aw * mw * ww))
+# ---------- Figur nach Profil (profiles.py) ----------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from profiles import PROFILES
 
-# Kantige, markante Gesichtszüge (frei modelliert, keine Fotovorlage):
-# langes, kantiges Gesicht, hohe Wangenknochen, kräftiger Kiefer, gerade Nase,
-# tiefliegende dunkle Augen, gerade tiefe Brauen, volle Unterlippe.
-face = {
-    "head/head-oval": 0.35, "head/head-rectangular": 0.35, "head/head-scale-vert-incr": 0.15,
-    "head/head-scale-horiz-decr": 0.1,
-    "chin/chin-bones-incr": 0.45, "chin/chin-prominent-incr": 0.3, "chin/chin-height-incr": 0.15,
-    "chin/chin-width-decr": 0.1,
-    "cheek/l-cheek-bones-incr": 0.6, "cheek/r-cheek-bones-incr": 0.6,
-    "cheek/l-cheek-volume-decr": 0.45, "cheek/r-cheek-volume-decr": 0.45,
-    "cheek/l-cheek-inner-decr": 0.3, "cheek/r-cheek-inner-decr": 0.3,
-    "eyes/l-eye-height2-decr": 0.2, "eyes/r-eye-height2-decr": 0.2,
-    "eyes/l-eye-bag-decr": 0.4, "eyes/r-eye-bag-decr": 0.4,
-    "eyes/l-eye-push1-in": 0.25, "eyes/r-eye-push1-in": 0.25,
-    "eyes/l-eye-eyefold-down": 0.25, "eyes/r-eye-eyefold-down": 0.25,
-    "eyes/l-eye-corner2-up": 0.1, "eyes/r-eye-corner2-up": 0.1,
-    "nose/nose-scale-vert-incr": 0.2, "nose/nose-point-width-decr": 0.25, "nose/nose-hump-decr": 0.25,
-    "nose/nose-width1-decr": 0.15, "nose/nose-flaring-decr": 0.2,
-    "mouth/mouth-scale-horiz-incr": 0.1, "mouth/mouth-lowerlip-volume-incr": 0.25,
-    "mouth/mouth-upperlip-volume-incr": 0.1, "mouth/mouth-angles-down": 0.1,
-    "eyebrows/eyebrows-trans-down": 0.2, "eyebrows/eyebrows-angle-up": 0.1,
-    "forehead/forehead-scale-vert-decr": 0.15, "forehead/forehead-temple-decr": 0.2,
-    "neck/neck-scale-horiz-incr": 0.2, "neck/neck-scale-depth-incr": 0.15,
-}
-mods += list(face.items())
+PROF = PROFILES[os.environ.get("SF_PROFILE", "male")]
+G = PROF["gender"]
+mods = []
+for r, rw in PROF["race"].items():
+    mods += [(f"macrodetails/{r}-{G}-{a}", rw * aw) for a, aw in PROF["age"].items()]
+for a, aw in PROF["age"].items():
+    for m, mw in PROF["build"].items():
+        for w, ww in PROF["weight"].items():
+            mods.append((f"macrodetails/universal-{G}-{a}-{m}-{w}", aw * mw * ww))
+mods += list(PROF["face"].items())
 
 V = base_v.copy()
 for rel, w in mods:
@@ -198,9 +176,9 @@ skin = build_mesh(V, base_vt, base_f, units,
 meshes["Head"] = skin
 
 proxies = {
-    "Hair": os.path.join(ASSETS, "hair/long01/long01.mhclo"),
-    "Brows": os.path.join(ASSETS, "eyebrows/eyebrow012/eyebrow012.mhclo"),
-    "Lashes": os.path.join(ASSETS, "eyelashes/eyelashes01/eyelashes01.mhclo"),
+    "Hair": os.path.join(ASSETS, f"hair/{PROF['hair_proxy']}/{PROF['hair_proxy']}.mhclo"),
+    "Brows": os.path.join(ASSETS, f"eyebrows/{PROF['brows']}/{PROF['brows']}.mhclo"),
+    "Lashes": os.path.join(ASSETS, f"eyelashes/{PROF['lashes']}/{PROF['lashes']}.mhclo"),
     "Eyes": os.path.join(ASSETS, "eyes/high-poly/high-poly.mhclo"),
     "Teeth": os.path.join(ASSETS, "teeth/teeth_base/teeth_base.mhclo"),
     "Tongue": os.path.join(ASSETS, "tongue/tongue01/tongue01.mhclo"),
