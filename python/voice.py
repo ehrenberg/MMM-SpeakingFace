@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lokaler Sprach-Daemon fuer MMM-SpeakingFace.
 
-Hoert dauerhaft lokal (Vosk) auf "Spieglein, Spieglein an der Wand",
+Hoert dauerhaft lokal (Vosk) auf "Spieglein, Spieglein an der Wand" oder "Hey Spiegel",
 nimmt danach die Frage auf und spricht Antworten mit Piper.
 Kommunikation mit dem node_helper ueber JSON-Zeilen auf stdin/stdout.
 Es verlaesst kein Ton das Geraet.
@@ -33,6 +33,7 @@ MIC = os.environ.get("MM_VOICE_MIC", "plughw:CARD=USB")
 OUT = os.environ.get("MM_VOICE_OUT", "default")
 VOICE = os.environ.get("MM_VOICE_TTS", "de_DE-thorsten-medium.onnx")
 VOICE_ALT = os.environ.get("MM_VOICE_ALT", "")  # zweite Stimme (andere Figur): wird im Hintergrund vorgeladen
+HEY = os.environ.get("MM_VOICE_HEY", "1") == "1"  # "Hey Spiegel" als zweites Wakeword
 RATE = 16000
 CHUNK = 4000  # 125 ms
 
@@ -41,6 +42,8 @@ FOLLOWUP_TIMEOUT = 5.0    # Rueckfrage des Spiegels: so lange ohne Wakeword zuho
 MAX_QUESTION = 15.0       # maximale Frage-Laenge
 END_SILENCE = 6           # Bloecke (je 125 ms) Stille nach der Frage = Frage fertig
 WAKE_WINDOW = 32          # Bloecke (4 s), die fuer die Wakeword-Pruefung aufgehoben werden
+VERIFY_TAIL = 5           # Bloecke nach dem Anschlagen der Grammatik, die mitgeprueft werden: sie meldet
+                          # "hey spiegel" oft schon bei "hey spie...", die freie Erkennung braucht das ganze Wort
 SENTENCE_PAUSE = 0.12     # Sekunden Pause zwischen gesprochenen Saetzen
 
 # Stimme: etwas mehr Variation als die Voreinstellung des Modells klingt lebendiger
@@ -50,29 +53,40 @@ SYN = SynthesisConfig(
     noise_w_scale=float(os.environ.get("MM_VOICE_NOISE_W", "0.7")),
 )
 
+# "Hey" hoert das kleine Modell meist als "hi" oder "hei"
+HEY_WORDS = ("hey", "hei", "hi", "he", "hallo")
+
 WAKE_RE = re.compile(
-    r"(spiegel\w*\s+(\w+\s+){0,2}spiegel\w*)|(spiegel\w*.{0,30}\ban der wand\b)"
+    r"(spiegel\w*\s+(\w+\s+){0,2}spiegel\w*)|(spiegel\w*.{0,30}\ban der wand\b)|(\b(hey|hei|hi|he|hallo)\s+spiegel\w*)"
 )
 
 
 WAKE_TAIL_RE = re.compile(r"^(\w+\s+){0,4}?an der wand\b\s*")
+LEAD_RE = re.compile(r"^spiegel\w*\b\s*")  # Rest von "Hey Spiegel", wenn die Pruefung schon bei "hey" anschlug
 
 
 def clean(text):
     text = WAKE_RE.sub("", text).strip()
-    return WAKE_TAIL_RE.sub("", text).strip()
+    return LEAD_RE.sub("", WAKE_TAIL_RE.sub("", text).strip()).strip()
 
 
-# "Spieglein" kennt das kleine Modell nicht, es hoert es als eine dieser Varianten
-WAKE_PHRASES = [
-    "spiegel lein spiegel lein an der wand",
-    "spiegel dein spiegel dein an der wand",
-    "spiegel ein spiegel ein an der wand",
-    "spiegel dein spiegel ein an der wand",
-    "spiegel ein spiegel dein an der wand",
-    "spiegel lein spiegel ein an der wand",
-    "spiegel spiegel an der wand",
-]
+def wake_phrases(hey=HEY):
+    # "Spieglein" kennt das kleine Modell nicht, es hoert es als eine dieser Varianten
+    phrases = [
+        "spiegel lein spiegel lein an der wand",
+        "spiegel dein spiegel dein an der wand",
+        "spiegel ein spiegel ein an der wand",
+        "spiegel dein spiegel ein an der wand",
+        "spiegel ein spiegel dein an der wand",
+        "spiegel lein spiegel ein an der wand",
+        "spiegel spiegel an der wand",
+    ]
+    if hey:
+        phrases += [f"{w} spiegel" for w in HEY_WORDS if w != "hallo"]
+    return phrases
+
+
+WAKE_PHRASES = wake_phrases()
 WAKE_GRAMMAR = json.dumps(WAKE_PHRASES + ["[unk]"])
 WAKE_SET = set(WAKE_PHRASES)
 
@@ -106,9 +120,13 @@ def is_wake(text):
 
 def confirms_wake(text):
     """Zweite Pruefung mit freier Erkennung: die Grammatik presst jedes Geraeusch in den Spruch,
-    die freie Erkennung nicht. Echte Rufe ergeben z. B. "spiegel dein spiegel ein an der wand"."""
+    die freie Erkennung nicht. Echte Rufe ergeben z. B. "spiegel dein spiegel ein an der wand"
+    oder "hi spiegel"."""
     words = text.split()
-    return "wand" in words and any(w.startswith("spieg") for w in words)
+    if "wand" in words and any(w.startswith("spie") for w in words):
+        return True
+    # "Hey Spiegel" ist kurz: hier muss "spiegel" direkt auf den Gruss folgen
+    return HEY and any(a in HEY_WORDS and b.startswith("spieg") for a, b in zip(words, words[1:], strict=False))
 
 
 # Abkuerzungen und Zeichen, die Piper sonst buchstabiert oder verschluckt
@@ -211,6 +229,7 @@ class Voice:
         self.ring = deque(maxlen=WAKE_WINDOW)   # letzte Sekunden im Ruhezustand, fuer die Wakeword-Pruefung
         self.backlog = []                       # Ton, der waehrend der Pruefung ankommt
         self.verdict = None
+        self.verify_rec, self.verify_used = None, 0
         self.silent = 0
         self.heard = False
         self.last_partial = ""
@@ -291,6 +310,7 @@ class Voice:
         if self.state == "idle" and self.fed:
             self.fed = False
             self.rec = self._new_rec()
+            self.ring.clear()  # nach einer Pause beginnt eine neue Aeusserung
         return []
 
     @staticmethod
@@ -319,21 +339,30 @@ class Voice:
     # Wakeword in zwei Stufen: die kleine Grammatik schlaegt an (billig, laeuft dauernd),
     # dann prueft die freie Erkennung die letzten Sekunden (teurer, nur in diesem Moment)
     def start_verify(self, grammar_text):
-        audio = b"".join(self.ring)
+        head = b"".join(self.ring)
         self.state, self.backlog, self.verdict = "verifying", [], None
 
         def work():
+            t_end = time.time() + 1.5
+            while len(self.backlog) < VERIFY_TAIL and time.time() < t_end:
+                time.sleep(0.03)
+            n = len(self.backlog)
             rec = KaldiRecognizer(self.model, RATE)
-            rec.AcceptWaveform(audio)
-            text = json.loads(rec.FinalResult()).get("text", "")
+            rec.SetWords(False)
+            final = rec.AcceptWaveform(head + b"".join(self.backlog[:n]))
+            text = json.loads(rec.Result()).get("text", "") if final else json.loads(rec.PartialResult()).get("partial", "")
             ok = confirms_wake(text)
             log("Wakeword {}: {} | frei: {}".format("erkannt" if ok else "verworfen", grammar_text, text))
+            # Die Erkennung kennt jetzt den ganzen Weckruf: sie hoert gleich die Frage weiter,
+            # dann zerschneidet nichts ein Wort wie bei "Hey Spiegel, wie spaet ist es?"
+            self.verify_rec, self.verify_used = rec, n
             self.verdict = ok
 
         threading.Thread(target=work, daemon=True).start()
 
     def after_verify(self):
-        backlog, self.backlog = self.backlog, []
+        backlog, self.backlog = self.backlog[self.verify_used:], []
+        rec, self.verify_rec = self.verify_rec, None
         if not self.verdict:
             self.state = "idle"
             self.rec = self._new_rec()
@@ -341,13 +370,14 @@ class Voice:
             return
         emit(event="wake")
         self.set_state("listening", LISTEN_TIMEOUT)
+        self.rec = rec
         for c in backlog:  # was waehrend der Pruefung schon gesagt wurde
             if self.state not in ("listening", "followup"):
                 break
             self._feed(c)
 
     def finish(self, text):
-        text = clean(text)
+        raw, text = text, clean(text)
         if self.state == "followup" and len(text.split()) < 2:
             text = ""  # einzelne Woerter nach einer Antwort sind fast immer Raumgeraeusche
         if text:
@@ -355,6 +385,7 @@ class Voice:
             emit(event="question", text=text)
             self.set_state("thinking")
         else:
+            log(f"Zuhören ohne Frage beendet ({self.state}, {time.time() - self.q_started:.1f} s, gehört: {raw!r})")
             self.set_state("idle")
 
     def _feed(self, data):
@@ -372,7 +403,14 @@ class Voice:
         # listening / followup
         self.silent = 0 if self.loud(self.level(data)) else self.silent + 1
         if final:
-            return self.finish(json.loads(self.rec.Result()).get("text", ""))
+            text = json.loads(self.rec.Result()).get("text", "")
+            if not clean(text) and self.state == "listening" and now - self.q_started < LISTEN_TIMEOUT:
+                # Nur der Rest des Weckrufs (wer nach "an der Wand" kurz wartet) oder ein Geraeusch:
+                # weiter auf die eigentliche Frage warten
+                self.heard, self.silent = False, 0
+                self.deadline = self.deadline or self.q_started + LISTEN_TIMEOUT
+                return
+            return self.finish(text)
         partial = clean(json.loads(self.rec.PartialResult()).get("partial", ""))
         if partial:
             self.deadline = 0.0  # es wird gesprochen

@@ -1,6 +1,6 @@
 # MMM-SpeakingFace
 
-A talking 3D face for [MagicMirror²](https://magicmirror.builders/). It wakes up when you say **“Spieglein, Spieglein an der Wand”**, answers in German with a local voice, moves its lips in sync with the speech, shows emotions and looks at the person in front of the mirror.
+A talking 3D face for [MagicMirror²](https://magicmirror.builders/). It wakes up when you say **“Spieglein, Spieglein an der Wand”** or **“Hey Spiegel”**, answers in German with a local voice, moves its lips in sync with the speech, shows emotions and looks at the person in front of the mirror.
 
 Wake word, speech recognition, voice, gaze and gestures all run locally on the Raspberry Pi. Only the recognised question text is sent to the Claude API to get an answer.
 
@@ -85,6 +85,7 @@ Add the module to `config/config.js`:
 | `contextSelectors` | waste and departures | Label → CSS selector of other modules whose visible text is offered to Claude as context |
 | `camera` | `false` | Use the Pi camera for gaze and gestures |
 | `gestures` | `true` | Recognise hand gestures (needs `camera`) |
+| `showOnFace` | `true` | Show the face silently while someone looks into the camera (needs `camera`) |
 | `cameraDebug` | `false` | Show a small camera preview below the face |
 | `seasonal` | `true` | Santa hat from 1 to 26 December. “Mütze ab” / “Mütze auf” overrides it for the rest of the year |
 | `sleepy` | `true` | Heavy eyelids between 23:00 and 5:00 and an occasional yawn when woken |
@@ -93,19 +94,20 @@ Add the module to `config/config.js`:
 | `screenOutput` | `"HDMI-A-1"` | Wayland output switched by `wlopm` |
 | `showText` | `true` | Show question and answer below the face |
 | `hideWhenIdle` | `true` | Fade the face out while nobody talks to it |
+| `heySpiegel` | `true` | Also wake up on “Hey Spiegel”; turn off if it reacts to TV or conversations too often |
 | `memoryMax` | `25` | Number of remembered facts |
 
 The voice can be tuned with environment variables of the MagicMirror service: `MM_VOICE_SPEED` (Piper length scale, default `1.05`), `MM_VOICE_NOISE` (`0.6`), `MM_VOICE_NOISE_W` (`0.7`) and `MM_VOICE_THREADS` (`3`).
 
 ## How a conversation works
 
-1. The wake word grammar triggers, then the last four seconds of audio are decoded freely. Only if that contains “Spiegel…” and “Wand” does the face wake up. Rejected candidates are logged.
+1. The wake word grammar triggers, then the last seconds of audio, plus a moment after the trigger, are decoded freely. Only if that contains “Spiegel…” and “Wand”, or “Spiegel” right after “hey”, does the face wake up. Rejected candidates are logged. The question can follow in the same breath (“Hey Spiegel, wie spät ist es?”) or after a pause.
 2. The question is recognised locally. It ends after 0.75 s of silence.
 3. Timers, reminders, shopping list, switching the character and a few fixed phrases are handled locally. Everything else goes to Claude together with the date, place, remembered facts and the context of other modules.
 4. The answer is streamed. The first two chunks may end at a comma so the first sound comes quickly, later chunks are whole sentences because Piper sounds more natural that way.
 5. Only when the answer ends with a question does the mirror keep listening for five seconds without the wake word.
 
-While the mirror thinks and speaks, the camera process is paused so the voice gets all CPU cores.
+While the mirror thinks and speaks, the camera process is paused so the voice gets all CPU cores. The helper processes end together with MagicMirror, even while paused, and a camera that is still held by an old process is freed automatically.
 
 ## Privacy
 
@@ -115,6 +117,8 @@ No audio and no camera image leaves the device. The question text, the remembere
 
 - **Look at the log:** `tail -f /run/user/$(id -u)/speakingface.log` shows wake word decisions, answer times and frame rate.
 - **The face does not appear:** check that `ELECTRON_ENABLE_GPU=1` is set.
+- **No gestures or gaze:** look for `Kamera belegt` or `Failed to acquire camera` in the log. Another program holds the camera; the module ends stale camera processes of its own once a minute at most.
+- **It wakes up but does not answer:** the log line `Zuhören ohne Frage beendet … gehört: …` shows what the microphone picked up.
 - **It reacts without the wake word:** the log line `Wakeword erkannt … | frei: …` shows what was heard. Gestures are logged as `Geste: …`; set `gestures: false` if the camera sees too much movement.
 
 ## Development

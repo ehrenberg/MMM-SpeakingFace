@@ -22,6 +22,8 @@ Module.register("MMM-SpeakingFace", {
 		pirTimeout: 2 * 60 * 1000, // Bildschirm aus nach so langer Zeit ohne Bewegung
 		screenOutput: "HDMI-A-1",
 		gestures: true, // Daumen hoch/runter, Peace, Winken, Zeigefinger hoch (= zuhören), Rock, Mittelfinger, Faust
+		heySpiegel: true, // "Hey Spiegel" als zweites Wakeword neben "Spieglein, Spieglein an der Wand"
+		showOnFace: true, // Gesicht still einblenden, solange jemand in die Kamera schaut (braucht camera: true)
 		sleepy: true, // nachts (23 bis 5 Uhr) müde Augen und ab und zu ein Gähnen
 		seasonal: true, // vom 1. bis 26. Dezember Weihnachtsmütze; per Sprache auch sonst ("Mütze auf", "Mütze ab")
 		visionPython: "~/mm-voice/vision/bin/python",
@@ -212,7 +214,12 @@ Module.register("MMM-SpeakingFace", {
 			this.lastFrame = t;
 			const camDebug = performance.now() < (this.camDebugUntil || 0);
 			if (!camDebug && !this.config.cameraDebug && this.dom.cam.style.display !== "none") this.dom.cam.style.display = "none";
-			const target = !this.config.hideWhenIdle || this.state !== "idle" || camDebug ? 1 : 0;
+			// still sichtbar, solange jemand in die Kamera schaut, und noch ein paar Sekunden danach
+			const faceThere = this.config.showOnFace && performance.now() - (this.faceSeen || -1e9) < 6000;
+			const target = !this.config.hideWhenIdle || this.state !== "idle" || camDebug || faceThere ? 1 : 0;
+			// beim stillen Erscheinen ein kurzes Lächeln statt eines Worts
+			if (target && !this.wasShown && this.state === "idle") this.smileUntil = t + 2500;
+			this.wasShown = !!target;
 			shown += (target - shown) * 0.08;
 			this.dom.w.style.opacity = shown.toFixed(3);
 			if ((shown < 0.01 && target === 0) || !this.av) return; // unsichtbar: nichts rendern
@@ -448,6 +455,7 @@ Module.register("MMM-SpeakingFace", {
 		} else if (n === "SF_GAZE") {
 			this.gaze = payload;
 			if (payload.kind !== "none") this.gazeSeen = performance.now();
+			if (payload.kind === "face") this.faceSeen = performance.now();
 			if (payload.thumb && (this.config.cameraDebug || performance.now() < (this.camDebugUntil || 0))) {
 				this.dom.cam.src = `data:image/jpeg;base64,${payload.thumb}`;
 				this.dom.cam.style.display = "block";

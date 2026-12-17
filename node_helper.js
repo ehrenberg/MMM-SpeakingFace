@@ -4,7 +4,7 @@
  */
 const NodeHelper = require("node_helper");
 const Log = require("logger");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -108,7 +108,7 @@ module.exports = NodeHelper.create({
 	// Bewegungsmelder: Bildschirm nach pirTimeout ohne Bewegung aus (DPMS), bei Bewegung oder Wakeword wieder an
 	startPir() {
 		if (!this.config.pirGpio) return;
-		const p = spawn("/usr/bin/python3", ["-u", path.join(__dirname, "python", "pir.py")], { env: { ...process.env, SF_PIR_GPIO: String(this.config.pirGpio) }, stdio: ["ignore", "pipe", "pipe"] });
+		const p = spawn("/usr/bin/python3", ["-u", path.join(__dirname, "python", "pir.py")], { env: { ...process.env, SF_PIR_GPIO: String(this.config.pirGpio), SF_PARENT_PID: String(process.pid) }, stdio: ["ignore", "pipe", "pipe"] });
 		readline.createInterface({ input: p.stdout }).on("line", (l) => {
 			if (l.trim() === "1") this.presence("Bewegung");
 		});
@@ -163,7 +163,7 @@ module.exports = NodeHelper.create({
 
 	startCamera() {
 		const debug = this.config.cameraDebug || Date.now() < (this.camDebugUntil || 0);
-		const env = { ...process.env, SF_GAZE_DEBUG: debug ? "1" : "0", SF_GESTURES: this.config.gestures ? "1" : "0", GLOG_minloglevel: "2" };
+		const env = { ...process.env, SF_GAZE_DEBUG: debug ? "1" : "0", SF_GESTURES: this.config.gestures ? "1" : "0", SF_PARENT_PID: String(process.pid), GLOG_minloglevel: "2" };
 		const py = this.config.visionPython.replace(/^~/, os.homedir());
 		// niedrige Priorität: Stimme und Anzeige gehen vor
 		const proc = spawn("nice", ["-n", "10", py, "-u", path.join(__dirname, "python", "vision.py")], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -183,17 +183,36 @@ module.exports = NodeHelper.create({
 				return;
 			}
 			const now = Date.now();
+			// Schaut jemand in die Kamera (zweimal kurz hintereinander erkannt), zeigt sich das Gesicht auch ohne Wakeword
+			if (g.kind === "face") {
+				this.faceHits = now - (this.faceAt || 0) < 1500 ? (this.faceHits || 0) + 1 : 1;
+				this.faceAt = now;
+			}
+			const faceThere = this.config.showOnFace && this.faceHits >= 2 && now - this.faceAt < 1500;
 			// Blickdaten nur schicken, wenn der Geist sichtbar ist (spart Last im Anzeigeprozess)
-			if (!g.thumb && (this.voiceState === "idle" || now - last < 150)) return;
+			if (!g.thumb && ((this.voiceState === "idle" && !faceThere) || now - last < 150)) return;
 			last = now;
 			this.sendSocketNotification("SF_GAZE", g);
 		});
 		readline.createInterface({ input: proc.stderr }).on("line", (l) => {
+			if (/Failed to acquire camera/.test(l)) this.cameraBusy = true;
 			if (/Gesten aus|Error|Traceback/i.test(l)) Log.warn(`[MMM-SpeakingFace vision] ${l}`);
 			else if (/^Takt/.test(l)) Log.info(`[MMM-SpeakingFace vision] ${l}`);
 		});
 		proc.on("exit", () => {
 			if (this.gazeProc === proc) this.gazeProc = null;
+			if (this.cameraBusy) {
+				this.cameraBusy = false;
+				// Kamera belegt, meist von einem hängengebliebenen Kameraprozess aus einem früheren Lauf: aufräumen
+				// und neu starten (höchstens einmal pro Minute, falls ein ganz anderes Programm sie benutzt)
+				if (Date.now() - (this.camHealAt || 0) > 60000) {
+					this.camHealAt = Date.now();
+					Log.warn("[MMM-SpeakingFace] Kamera belegt, beende alte Kameraprozesse");
+					spawnSync("pkill", ["-KILL", "-f", "MMM-SpeakingFace/python/vision.py"]);
+					setTimeout(() => this.updateCamera(), 1000);
+					return;
+				}
+			}
 			if (this.cameraRestart) {
 				this.cameraRestart = false;
 				setTimeout(() => this.updateCamera(), 300);
@@ -364,7 +383,7 @@ module.exports = NodeHelper.create({
 
 	startVoice() {
 		const c = this.config;
-		const env = { ...process.env, MM_VOICE_MIC: c.mic, MM_VOICE_OUT: c.speaker, MM_VOICE_MODELS: c.modelDir.replace(/^~/, os.homedir()), MM_VOICE_TTS: this.persona.voice, MM_VOICE_ALT: persona(this.persona.avatar === "female" ? "male" : "female").voice };
+		const env = { ...process.env, MM_VOICE_MIC: c.mic, MM_VOICE_OUT: c.speaker, MM_VOICE_MODELS: c.modelDir.replace(/^~/, os.homedir()), MM_VOICE_TTS: this.persona.voice, MM_VOICE_ALT: persona(this.persona.avatar === "female" ? "male" : "female").voice, MM_VOICE_HEY: c.heySpiegel ? "1" : "0" };
 		const py = c.python.replace(/^~/, os.homedir());
 		this.proc = spawn(py, ["-u", path.join(__dirname, "python", "voice.py")], { env, stdio: ["pipe", "pipe", "pipe"] });
 		readline.createInterface({ input: this.proc.stdout }).on("line", (l) => this.onVoice(l));

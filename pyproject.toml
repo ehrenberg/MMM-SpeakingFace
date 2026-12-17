@@ -11,4 +11,4 @@ ignore = ["E741"]
 "tools/**" = ["SIM115", "E402", "B905", "E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["handshape"]
+known-first-party = ["handshape", "lifeline"]

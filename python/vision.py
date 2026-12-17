@@ -17,11 +17,28 @@ import sys
 import time
 from collections import deque
 
-import cv2
-import numpy as np
-from picamera2 import Picamera2
+# Der node_helper pausiert die Gesten waehrend eines Gespraechs (SIGUSR1) und setzt sie fort (SIGUSR2).
+# Die Handler stehen vor den langsamen Imports: ein Signal in den ersten Sekunden wuerde den Prozess sonst beenden.
+paused = False
 
-import handshape
+
+def _pause(sig, _frame):
+    global paused
+    paused = sig == signal.SIGUSR1
+
+
+signal.signal(signal.SIGUSR1, _pause)
+signal.signal(signal.SIGUSR2, _pause)
+
+import lifeline  # noqa: E402
+
+lifeline.die_with_parent()
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from picamera2 import Picamera2  # noqa: E402
+
+import handshape  # noqa: E402
 
 W, H = 160, 120
 FLIP_X = os.environ.get("SF_GAZE_FLIP_X", "1") == "1"
@@ -33,19 +50,6 @@ NAMES = {
     "Thumb_Up": "daumen_hoch", "Thumb_Down": "daumen_runter", "Victory": "peace",
     "Open_Palm": "hand", "Pointing_Up": "zeigefinger", "Closed_Fist": "faust", "ILoveYou": "rock",
 }
-
-
-# Der node_helper pausiert die Gesten waehrend eines Gespraechs (SIGUSR1) und setzt sie fort (SIGUSR2)
-paused = False
-
-
-def _pause(sig, _frame):
-    global paused
-    paused = sig == signal.SIGUSR1
-
-
-signal.signal(signal.SIGUSR1, _pause)
-signal.signal(signal.SIGUSR2, _pause)
 
 MIN_SCORE = 0.65    # schwaechere Erkennungen zaehlen nicht
 SURE_SCORE = 0.85   # sehr sichere Erkennung: 2 von 4 Bildern reichen

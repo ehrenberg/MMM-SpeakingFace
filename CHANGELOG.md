@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.4.0] - 2026-12-17
+
+### Added
+
+- “Hey Spiegel” as a second wake word (option `heySpiegel`), the question can follow in the same breath
+- The face shows up silently with a short smile while someone looks into the camera, and fades out a few seconds after (option `showOnFace`)
+
+### Fixed
+
+- Gestures and gaze stopped working after MagicMirror was restarted while the mirror was speaking: the paused camera process kept the camera. Helper processes now end together with MagicMirror, and a camera held by a stale process is freed automatically
+- The camera process could die when the mirror started listening right after the camera was switched on
+- A pause after “an der Wand” no longer ends listening before the question
+
 ## [1.3.0] - 2026-12-17
 
 ### Added
@@ -76,6 +89,7 @@ First public release (previously a private module called MMM-MirrorFace).
 
 - The unused `gaze.py` (replaced by `vision.py`).
 
+[1.4.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.4.0
 [1.3.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.3.0
 [1.2.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.2.0
 [1.1.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.1.0

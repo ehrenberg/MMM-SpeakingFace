@@ -3,7 +3,11 @@
 import os
 import sys
 
-from gpiozero import MotionSensor
+import lifeline
+
+lifeline.die_with_parent()
+
+from gpiozero import MotionSensor  # noqa: E402
 
 PIN = int(os.environ.get("SF_PIR_GPIO", "23"))
 
