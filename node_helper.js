@@ -58,7 +58,8 @@ function gestureReplies() {
 		daumen_hoch: ["freude", ["Daumen hoch zurück!", "Freut mich!", "Sehr gut!"]],
 		daumen_runter: ["besorgt", ["Oh, nicht so gut? Das tut mir leid.", "Hm, das klingt nach keinem guten Tag."]],
 		peace: ["verschmitzt", ["Peace!", "Frieden, Freude, Spiegelbild."]],
-		rock: ["freude", ["Rock on!", "Yeah!"]],
+		rock: ["freude", ["Rock on!", "Yeah!", "Skål!", "Laut aufdrehen!"]],
+		mittelfinger: ["verschmitzt", ["Na hör mal! Das hab ich gesehen.", "Ich bin ein Spiegel. Das zeigst du gerade dir selbst.", "Charmant wie immer."]],
 		faust: ["ueberrascht", ["Ghettofaust!", "Faust? Ich bin unschuldig."]],
 		winken: ["freude", [h < 11 ? "Guten Morgen!" : h >= 21 ? "Gute Nacht!" : "Hallo! Schön, dich zu sehen.", "Hey!"]],
 		hand: ["ueberrascht", ["Hallo du!", "High five!"]]
@@ -111,7 +112,6 @@ module.exports = NodeHelper.create({
 	// Bewegungsmelder: Bildschirm nach pirTimeout ohne Bewegung aus (DPMS), bei Bewegung oder Wakeword wieder an
 	startPir() {
 		if (!this.config.pirGpio) return;
-		this.screenOn = true;
 		const p = spawn("/usr/bin/python3", ["-u", path.join(__dirname, "python", "pir.py")], { env: { ...process.env, SF_PIR_GPIO: String(this.config.pirGpio) }, stdio: ["ignore", "pipe", "pipe"] });
 		readline.createInterface({ input: p.stdout }).on("line", (l) => {
 			if (l.trim() === "1") this.presence("Bewegung");
@@ -124,8 +124,10 @@ module.exports = NodeHelper.create({
 			setTimeout(() => this.startPir(), 10000);
 		});
 		this.pirProc = p;
+		// Beim ersten Start den Bildschirm sicher einschalten: er kann vom letzten Lauf noch aus sein,
+		// dann liefe sonst die Kamera bei dunklem Bildschirm
+		if (this.screenOn === undefined) this.setScreen(true, "Start");
 		this.presence("Start");
-		this.updateCamera();
 	},
 
 	presence(why) {
@@ -156,7 +158,10 @@ module.exports = NodeHelper.create({
 		if (this.wantCamera()) {
 			if (!this.gazeProc) this.startCamera();
 		} else if (this.gazeProc) {
-			this.camStop = setTimeout(() => { if (!this.wantCamera()) this.stopCamera(); }, 10000);
+			// Mit Bewegungsmelder sofort aus, wenn der Bildschirm ausgeht (Strom sparen);
+			// ohne Melder kurz warten, weil auf ein Gespräch oft gleich das nächste folgt
+			const delay = this.config.pirGpio ? 0 : 10000;
+			this.camStop = setTimeout(() => { if (!this.wantCamera()) this.stopCamera(); }, delay);
 		}
 	},
 

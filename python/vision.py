@@ -21,6 +21,8 @@ import cv2
 import numpy as np
 from picamera2 import Picamera2
 
+import handshape
+
 W, H = 160, 120
 FLIP_X = os.environ.get("SF_GAZE_FLIP_X", "1") == "1"
 DEBUG = os.environ.get("SF_GAZE_DEBUG", "0") == "1"
@@ -85,6 +87,7 @@ def main():
     frame_no = 0
     hist = deque(maxlen=4)        # letzte Gesten-Erkennungen
     hand_seen = 0.0               # wann zuletzt eine Hand im Bild war
+    last_motion = 0.0             # wann sich zuletzt etwas im Bild bewegt hat
     t_gest = t_loop = 0.0
     n_gest = n_loop = 0
     palm_x = deque(maxlen=10)     # Handposition fuer Winken
@@ -95,16 +98,31 @@ def main():
         gray = cv2.cvtColor(rgb, cv2.COLOR_BGR2GRAY)
         frame_no += 1
 
-        # ---- Gesten: jedes Bild, solange eine Hand da ist, sonst jedes 2. ----
+        # ---- Bewegung (billig, jedes Bild): Grundlage fuer Blick und fuer die Entscheidung, ob Gesten gesucht werden ----
+        g = cv2.resize(gray, (W, H), interpolation=cv2.INTER_AREA)
+        gb = cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
+        if bg is None:
+            bg = gb
+        diff = cv2.absdiff(gb, bg)
+        cv2.accumulateWeighted(gb, bg, 0.08)
+        mask = diff > 12
+        moving = int(mask.sum()) > W * H * 0.01
+        if moving:
+            last_motion = time.time()
+
+        # ---- Gesten: jedes Bild, solange eine Hand da ist ----
         hand = None
         hand_active = time.time() - hand_seen < 1.5
-        run_gest = rec and not paused and (hand_active or frame_no % 2 == 0)
+        # Handsuche ist der groesste Stromverbraucher: ohne Hand nur, wenn sich gerade etwas bewegt
+        # (eine Geste beginnt immer mit einer Bewegung), und dann nur jedes 2. Bild
+        recent_motion = time.time() - last_motion < 1.5
+        run_gest = rec and not paused and (hand_active or (recent_motion and frame_no % 2 == 0))
         if run_gest:
             tg = time.time()
             mp, r = rec
             img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb[:, :, ::-1]))
             res = r.recognize_for_video(img, int((time.time() - t_start) * 1000))
-            name = None
+            name = shape = None
             if res.gestures and res.gestures[0]:
                 g = res.gestures[0][0]
                 if g.score >= MIN_SCORE and g.category_name in NAMES:
@@ -113,6 +131,10 @@ def main():
                 if lm:
                     hand = (lm[9].x, lm[9].y)
                     hand_seen = time.time()
+                    # Mittelfinger und Pommesgabel kennt der Erkenner nicht (Mittelfinger haelt er oft
+                    # fuer "Zeigefinger hoch"): die Fingerstellung hat deshalb Vorrang
+                    shape = handshape.classify(lm, aspect=320 / 240)
+                    name = shape or name
             t_gest += time.time() - tg
             n_gest += 1
             hist.append(name)
@@ -133,7 +155,7 @@ def main():
             # stabile Geste: in 3 der letzten 4 Erkennungen gleich, bei sehr sicherer Erkennung in 2.
             # Zeigefinger startet das Zuhoeren und braucht deshalb immer 3 von 4.
             seen = list(hist).count(name) if name else 0
-            sure = name and res.gestures[0][0].score >= SURE_SCORE and name != "zeigefinger"
+            sure = name and not shape and res.gestures[0][0].score >= SURE_SCORE and name != "zeigefinger"
             if name and name != "hand" and (seen >= 3 or (sure and seen >= 2)) and now - fired.get(name, 0) > 6:
                 fired[name] = now
                 emit(gesture=name)
@@ -142,10 +164,10 @@ def main():
                 emit(gesture="hand")
 
         # ---- Blick ----
-        g = cv2.resize(gray, (W, H), interpolation=cv2.INTER_AREA)
         pos, kind = None, None
-        # Gesichtssuche kostet viel Rechenzeit: während eine Hand erkannt wird, nur jedes 3. Bild
-        if hand_active and frame_no % 3:
+        # Gesichtssuche kostet viel Rechenzeit: während eine Hand erkannt wird oder sich nichts bewegt,
+        # nur jedes 3. Bild
+        if (hand_active or not recent_motion) and frame_no % 3:
             faces = ()
         else:
             faces = cascade.detectMultiScale(clahe.apply(cv2.resize(gray, (240, 180))), scaleFactor=1.15, minNeighbors=4, minSize=(22, 22))
@@ -153,16 +175,9 @@ def main():
         if len(faces):
             fx, fy, fw, fh = max(faces, key=lambda f: f[2] * f[3])
             pos, kind = ((fx + fw / 2) / 2, (fy + fh / 2) / 2), "face"
-        else:
-            gb = cv2.GaussianBlur(g, (5, 5), 0).astype(np.float32)
-            if bg is None:
-                bg = gb
-            diff = cv2.absdiff(gb, bg)
-            cv2.accumulateWeighted(gb, bg, 0.08)
-            mask = diff > 12
-            if int(mask.sum()) > W * H * 0.01:
-                ys, xs = np.nonzero(mask)
-                pos, kind = (float(xs.mean()), float(ys.mean())), "motion"
+        elif moving:
+            ys, xs = np.nonzero(mask)
+            pos, kind = (float(xs.mean()), float(ys.mean())), "motion"
         thumb = None
         if DEBUG and time.time() - last_thumb > 0.4:
             last_thumb = time.time()
@@ -197,7 +212,7 @@ def main():
             t_loop = t_gest = 0.0
             n_loop = n_gest = 0
         # waehrend eines Gespraechs reicht ein langsamerer Blick-Takt (spart Rechenzeit fuer die Stimme)
-        period = 0.25 if paused else 0.1 if hand_active else 0.15
+        period = 0.25 if paused else 0.1 if hand_active else 0.2
         time.sleep(max(0.0, period - (time.time() - t0)))
 
 

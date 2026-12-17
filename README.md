@@ -12,7 +12,7 @@ Wake word, speech recognition, voice, gaze and gestures all run locally on the R
 - **Answers from Claude** (`claude-haiku-5-5` by default), streamed and spoken sentence by sentence, so the first words play about two seconds after you stop talking on a Raspberry Pi 4.
 - **Local voice** with [Piper](https://github.com/OHF-Voice/piper1-gpl) (`de_DE-thorsten-medium`), lip sync from Piper's phonemes.
 - **Realistic head** rendered with three.js: morph targets for visemes and facial expressions, blinking, saccades, emotion tags from Claude.
-- **Gaze and gestures** (optional) with the Pi camera: the face looks at you; thumbs up/down, peace, rock, fist, waving and “index finger up” (= listen without wake word) get local reactions.
+- **Gaze and gestures** (optional) with the Pi camera: the face looks at you; thumbs up/down, peace, rock/horns, middle finger, fist, waving and “index finger up” (= listen without wake word) get local reactions.
 - **Timers, reminders and the Bring! shopping list** by voice, parsed locally without API calls.
 - **Short memory**: tell the mirror something about yourself and it remembers it in `~/.mm-voice-memory.json`.
 - **Motion sensor** (optional): screen off after a while without motion, back on with motion, wake word or gesture.
@@ -117,7 +117,7 @@ npm install
 node --run lint          # ESLint for JS, CSS and Markdown
 node --test "test/*.test.js"   # parser tests
 uvx ruff check python tools
-uvx --with audioop-lts pytest -q test/test_voice.py
+uvx --with audioop-lts pytest -q test
 ```
 
 GitHub Actions runs the same checks plus [gitleaks](https://github.com/gitleaks/gitleaks) over the whole history. The head model in `model/` is built with the scripts in `tools/avatar-build`.

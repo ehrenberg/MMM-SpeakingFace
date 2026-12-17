@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- Middle finger and horns (rock/viking) gestures, classified from the hand landmarks because the MediaPipe recognizer does not know them.
+
+### Changed
+
+- With a motion sensor the camera stops as soon as the screen goes off, and the screen is switched on explicitly at start.
+- The camera only searches for hands while something moves in the picture, and runs face detection less often in a still room (about a quarter of the CPU load before).
+
 ## [1.0.0] - 2026-12-17
 
 First public release (previously a private module called MMM-MirrorFace).
@@ -25,4 +36,5 @@ First public release (previously a private module called MMM-MirrorFace).
 
 - The unused `gaze.py` (replaced by `vision.py`).
 
+[1.1.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.1.0
 [1.0.0]: https://github.com/ehrenberg/MMM-SpeakingFace/releases/tag/v1.0.0

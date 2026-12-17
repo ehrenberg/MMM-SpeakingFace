@@ -19,7 +19,7 @@ Module.register("MMM-SpeakingFace", {
 		pirGpio: 0, // GPIO des Bewegungsmelders (z. B. 23); 0 = aus
 		pirTimeout: 2 * 60 * 1000, // Bildschirm aus nach so langer Zeit ohne Bewegung
 		screenOutput: "HDMI-A-1",
-		gestures: true, // Daumen hoch/runter, Peace, Winken, Zeigefinger hoch (= zuhören), Rock, Faust
+		gestures: true, // Daumen hoch/runter, Peace, Winken, Zeigefinger hoch (= zuhören), Rock, Mittelfinger, Faust
 		visionPython: "~/mm-voice/vision/bin/python",
 		cameraDebug: false, // true: kleines Kamerabild mit Markierung unter dem Gesicht
 		showText: true,
@@ -240,7 +240,7 @@ Module.register("MMM-SpeakingFace", {
 					const g = this.gestureAnim.name;
 					burst = Math.sin(k * Math.PI);
 					if (g === "daumen_hoch" || g === "winken" || g === "hand") rot.x += Math.sin(k * 18) * 0.08 * (1 - k);
-					if (g === "daumen_runter") rot.y += Math.sin(k * 20) * 0.1 * (1 - k);
+					if (g === "daumen_runter" || g === "mittelfinger") rot.y += Math.sin(k * 20) * 0.1 * (1 - k);
 					if ((g === "peace" || g === "rock") && k < 0.45) winkR = 0;
 					if (g === "faust") bob -= Math.sin(k * Math.PI) * 0.01;
 				}
