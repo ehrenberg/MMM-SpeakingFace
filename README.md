@@ -115,7 +115,7 @@ No audio and no camera image leaves the device. The question text, the remembere
 ```bash
 npm install
 node --run lint          # ESLint for JS, CSS and Markdown
-node --test test/        # parser tests
+node --test "test/*.test.js"   # parser tests
 uvx ruff check python tools
 uvx --with audioop-lts pytest -q test/test_voice.py
 ```

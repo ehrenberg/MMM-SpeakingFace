@@ -8,7 +8,7 @@
     "lint": "eslint",
     "lint:fix": "eslint --fix",
     "lint:py": "ruff check python tools",
-    "test": "node --run lint && node --test test/"
+    "test": "node --run lint && node --test \"test/*.test.js\""
   },
   "repository": {
     "type": "git",

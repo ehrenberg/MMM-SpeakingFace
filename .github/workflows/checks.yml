@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --run lint
-      - run: node --test test/
+      - run: node --test "test/*.test.js"
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uvx ruff check python tools
       - run: uvx --with audioop-lts pytest -q test/test_voice.py
