@@ -20,7 +20,7 @@ jobs:
       - run: npm ci
       - run: node --run lint
       - run: node --test test/
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uvx ruff check python tools
       - run: uvx --with audioop-lts pytest -q test/test_voice.py
 
