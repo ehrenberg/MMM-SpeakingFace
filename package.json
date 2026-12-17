@@ -1,0 +1,48 @@
+{
+  "name": "mmm-speakingface",
+  "version": "1.0.0",
+  "description": "A talking 3D face for MagicMirror²: local German wake word, Claude answers, local Piper voice, lip sync, gaze and gestures.",
+  "main": "MMM-SpeakingFace.js",
+  "type": "commonjs",
+  "scripts": {
+    "lint": "eslint",
+    "lint:fix": "eslint --fix",
+    "lint:py": "ruff check python tools",
+    "test": "node --run lint && node --test test/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ehrenberg/MMM-SpeakingFace.git"
+  },
+  "keywords": [
+    "MagicMirror",
+    "MagicMirror²",
+    "voice assistant",
+    "avatar",
+    "claude",
+    "piper",
+    "vosk",
+    "three.js"
+  ],
+  "author": "ehrenberg",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/ehrenberg/MMM-SpeakingFace/issues"
+  },
+  "homepage": "https://github.com/ehrenberg/MMM-SpeakingFace#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@eslint/css": "^2.0.1",
+    "@eslint/js": "^10.0.1",
+    "@eslint/markdown": "^9.0.0",
+    "@stylistic/eslint-plugin": "^6.1.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
+}

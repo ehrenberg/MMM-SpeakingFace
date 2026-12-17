@@ -1,0 +1,5 @@
+# Sprach-Daemon (python/voice.py)
+vosk==0.3.45
+piper-tts==1.8.0
+onnxruntime==1.32.0
+audioop-lts; python_version >= "3.13"

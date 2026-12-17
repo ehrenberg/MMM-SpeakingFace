@@ -1,0 +1,5 @@
+# Kamera-Daemon (python/vision.py). Venv mit --system-site-packages anlegen,
+# damit picamera2 und OpenCV aus den Debian-Paketen genutzt werden.
+# Neuere MediaPipe-Versionen laufen auf dem Prozessor des Pi 4 nicht.
+mediapipe==0.10.18
+numpy<2

@@ -1,0 +1,111 @@
+.sf-wrap {
+	margin: 0 auto;
+	text-align: center;
+	opacity: 0;
+	transition: none;
+}
+
+.sf-stage canvas {
+	display: block;
+	margin: 0 auto;
+}
+
+.sf-question {
+	color: #8a9aa8;
+	font-size: 22px;
+	font-style: italic;
+	min-height: 1.4em;
+	margin-top: 4px;
+}
+
+.sf-answer {
+	color: #e8f4ff;
+	font-size: 28px;
+	line-height: 1.35;
+	margin-top: 8px;
+	min-height: 1.4em;
+}
+
+.sf-cam {
+	width: 192px;
+	height: 144px;
+	margin: 6px auto 0;
+	border: 1px solid #335;
+	image-rendering: pixelated;
+}
+
+/* Timer */
+.sf-timers {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	margin-bottom: 10px;
+}
+
+.sf-timer {
+	position: relative;
+	min-width: 260px;
+	padding: 6px 18px 10px;
+	text-align: center;
+}
+
+.sf-timer-label {
+	display: block;
+	color: #8a9aa8;
+	font-size: 18px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.sf-timer-time {
+	display: block;
+	color: #fff;
+	font-size: 64px;
+	font-weight: 300;
+	line-height: 1.05;
+	font-variant-numeric: tabular-nums;
+}
+
+.sf-timer-bar {
+	position: absolute;
+	left: 18px;
+	bottom: 2px;
+	height: 3px;
+	max-width: calc(100% - 36px);
+	background: #6fa8d8;
+	border-radius: 2px;
+}
+
+.sf-timer.sf-soon .sf-timer-time { color: #ffd27a; }
+.sf-timer.sf-soon .sf-timer-bar { background: #ffd27a; }
+
+.sf-timer.sf-ringing .sf-timer-time {
+	color: #ff8a7a;
+	animation: sf-blink 0.8s ease-in-out infinite;
+}
+
+.sf-timer.sf-ringing .sf-timer-bar { background: #ff8a7a; }
+
+@keyframes sf-blink {
+	50% { opacity: 0.25; }
+}
+
+/* Erinnerungen */
+.sf-reminder {
+	color: #c8d4de;
+	font-size: 22px;
+	line-height: 1.4;
+	white-space: nowrap;
+}
+
+.sf-reminder .fa { color: #6fa8d8; margin-right: 10px; font-size: 0.85em; }
+.sf-reminder-time { color: #fff; margin-right: 10px; font-variant-numeric: tabular-nums; }
+
+.sf-reminder.sf-ringing {
+	font-size: 34px;
+	color: #ffb4a8;
+	animation: sf-blink 0.9s ease-in-out infinite;
+}
+
+.sf-reminder.sf-ringing .fa { color: #ff8a7a; }
