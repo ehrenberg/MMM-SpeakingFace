@@ -34,7 +34,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
